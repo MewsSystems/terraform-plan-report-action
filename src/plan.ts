@@ -28,9 +28,10 @@ export async function analyzeStack(stack: StackInput): Promise<StackResult> {
   let counts: PlanCounts | null = null
   let replaced: string[] = []
   let destroyed: string[] = []
+  let replacedInert: string[] = []
   if (!failed) {
     try {
-      ;({ counts, replaced, destroyed } = analyzePlanJson(
+      ;({ counts, replaced, destroyed, replacedInert } = analyzePlanJson(
         await readFile(stack.plan_json, 'utf8')
       ))
     } catch {
@@ -46,6 +47,7 @@ export async function analyzeStack(stack: StackInput): Promise<StackResult> {
     counts,
     replaced,
     destroyed,
+    replacedInert,
     planText,
     warnings,
     errors,
@@ -84,6 +86,7 @@ export function cleanPlanText(text: string): string {
 
 interface ResourceChange {
   address?: string
+  type?: string
   // importing is nested inside change, not at the resource_change top level.
   change?: { actions?: string[]; importing?: unknown }
   // Present when a moved block renamed this resource (TF 1.1+).
@@ -99,10 +102,18 @@ export function countsFromPlanJson(raw: string): PlanCounts {
   return analyzePlanJson(raw).counts
 }
 
+/** Types with no remote object: a replace deletes nothing (random_* and time_static are out: others read their values). */
+export const INERT_TYPES: ReadonlySet<string> = new Set([
+  'terraform_data',
+  'null_resource',
+  'time_sleep'
+])
+
 export function analyzePlanJson(raw: string): {
   counts: PlanCounts
   replaced: string[]
   destroyed: string[]
+  replacedInert: string[]
 } {
   const json = JSON.parse(raw) as PlanJson
   const counts: PlanCounts = {
@@ -116,6 +127,7 @@ export function analyzePlanJson(raw: string): {
   }
   const replaced: string[] = []
   const destroyed: string[] = []
+  const replacedInert: string[] = []
 
   for (const rc of json.resource_changes ?? []) {
     const actions = rc.change?.actions ?? []
@@ -126,7 +138,11 @@ export function analyzePlanJson(raw: string): {
 
     if (has('create') && has('delete')) {
       counts.replace++
-      if (rc.address != null) replaced.push(rc.address)
+      if (rc.address != null) {
+        replaced.push(rc.address)
+        if (rc.type != null && INERT_TYPES.has(rc.type))
+          replacedInert.push(rc.address)
+      }
     } else if (actions.length === 1 && has('forget')) {
       // TF 1.7+: removed block with lifecycle { destroy = false }
       counts.forget++
@@ -141,7 +157,7 @@ export function analyzePlanJson(raw: string): {
     // no-op and read are not surfaced.
   }
 
-  return { counts, replaced, destroyed }
+  return { counts, replaced, destroyed, replacedInert }
 }
 
 /**

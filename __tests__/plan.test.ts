@@ -114,7 +114,8 @@ describe('countsFromPlanJson', () => {
         'octopusdeploy_project_scheduled_trigger.prod',
         'octopusdeploy_project_scheduled_trigger.prod_cbd'
       ],
-      destroyed: []
+      destroyed: [],
+      replacedInert: []
     })
   })
 
@@ -131,7 +132,8 @@ describe('countsFromPlanJson', () => {
     expect(analyzePlanJson(json)).toEqual({
       counts: { ...zeroCounts, move: 1, replace: 1 },
       replaced: ['module.b.resource.x'],
-      destroyed: []
+      destroyed: [],
+      replacedInert: []
     })
   })
 
@@ -279,6 +281,33 @@ describe('countsFromPlanJson — real Terraform plan fixtures', () => {
       move: 1
     })
     expect(r.warnings).toHaveLength(1)
+  })
+
+  it('marks replaces of types that hold no remote object as inert', async () => {
+    const r = await analyzeStack({
+      name: 'replace-stateless',
+      plan_file: '__fixtures__/scenarios/replace-stateless/plan.txt',
+      plan_json: '__fixtures__/scenarios/replace-stateless/plan.json'
+    })
+    expect(r.counts).toEqual({ ...zeroCounts, replace: 3 })
+    expect([...r.replacedInert].sort()).toEqual([
+      'null_resource.hook',
+      'terraform_data.record',
+      'time_sleep.wait'
+    ])
+    expect([...r.replaced].sort()).toEqual([...r.replacedInert].sort())
+  })
+
+  it('keeps a replace of a real resource out of the inert list', async () => {
+    const r = await analyzeStack({
+      name: 'replace-mixed',
+      plan_file: '__fixtures__/scenarios/replace-mixed/plan.txt',
+      plan_json: '__fixtures__/scenarios/replace-mixed/plan.json'
+    })
+    expect(r.counts).toEqual({ ...zeroCounts, replace: 4 })
+    expect(r.replaced).toContain('local_file.data')
+    expect(r.replacedInert).not.toContain('local_file.data')
+    expect(r.replacedInert).toHaveLength(3)
   })
 })
 

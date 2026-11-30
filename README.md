@@ -54,6 +54,12 @@ When a plan contains either, a caution block appears below the summary table —
 always expand **Plan details** to confirm which resources are affected before
 approving.
 
+A replace of `terraform_data`, `null_resource` or `time_sleep` is left out of
+the caution block: these types hold no remote object, so replacing one deletes
+nothing (a provisioner that must re-run is the usual reason). The operations
+table and the `has-replaces` output still count them. A destroy of any type
+always raises the block.
+
 ## How it works
 
 ```text

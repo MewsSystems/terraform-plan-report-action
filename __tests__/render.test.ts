@@ -38,6 +38,7 @@ function stack(over: Partial<StackResult>): StackResult {
     counts: { ...zeroCounts },
     replaced: [],
     destroyed: [],
+    replacedInert: [],
     planText: 'No changes.',
     warnings: [],
     errors: [],
@@ -180,6 +181,72 @@ describe('all 7 operations rendered', () => {
     expect(report).toContain('[!CAUTION]')
     expect(report).toContain('**`1 destroy`**')
     expect(report).toContain('**`2 replace (destroy+create)`**')
+  })
+})
+
+describe('caution callout and replaces that delete nothing', () => {
+  const inert = [
+    'module.app.module.atlas_catalog_record[0].terraform_data.this',
+    'null_resource.hook'
+  ]
+
+  it('raises no caution when every replace is inert', () => {
+    const report = renderFullReport(
+      [
+        stack({
+          counts: { ...zeroCounts, add: 1, replace: 2 },
+          replaced: inert,
+          replacedInert: inert
+        })
+      ],
+      ['summary'],
+      ctx
+    )
+    expect(report).not.toContain('[!CAUTION]')
+    // the operations table still counts them
+    expect(report).toContain('| stack | 1 | **2** | ✅ |')
+  })
+
+  it('counts only the replaces that delete something', () => {
+    const agg = aggregate([
+      stack({
+        counts: { ...zeroCounts, replace: 3 },
+        replaced: [...inert, 'azurerm_storage_account.this'],
+        replacedInert: inert
+      })
+    ])
+    expect(agg.hasReplaces).toBe(true)
+    expect(agg.cautionReplaces).toBe(1)
+    const report = renderFullReport(
+      [
+        stack({
+          counts: { ...zeroCounts, replace: 3 },
+          replaced: [...inert, 'azurerm_storage_account.this'],
+          replacedInert: inert
+        })
+      ],
+      ['summary'],
+      ctx
+    )
+    expect(report).toContain(
+      '> **`1 replace (destroy+create)`** — these operations permanently delete resources'
+    )
+  })
+
+  it('still raises caution for a plain destroy of an inert type', () => {
+    const report = renderFullReport(
+      [
+        stack({
+          counts: { ...zeroCounts, destroy: 1 },
+          destroyed: ['terraform_data.this']
+        })
+      ],
+      ['summary'],
+      ctx
+    )
+    expect(report).toContain(
+      '> **`1 destroy`** — these operations permanently delete resources'
+    )
   })
 })
 

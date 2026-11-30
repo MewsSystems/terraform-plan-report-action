@@ -25,6 +25,7 @@ export function aggregate(results: StackResult[]): Aggregate {
   let warnings = 0
   let stacksWithWarnings = 0
   let failed = 0
+  let inert = 0
 
   for (const r of results) {
     if (r.counts) {
@@ -35,6 +36,7 @@ export function aggregate(results: StackResult[]): Aggregate {
       totals.import += r.counts.import
       totals.forget += r.counts.forget
       totals.move += r.counts.move
+      inert += r.replacedInert.length
     }
     if (r.failed) failed++
     if (r.warnings.length > 0) {
@@ -51,7 +53,8 @@ export function aggregate(results: StackResult[]): Aggregate {
     stacksWithWarnings,
     totals,
     hasDestroys: totals.destroy > 0,
-    hasReplaces: totals.replace > 0
+    hasReplaces: totals.replace > 0,
+    cautionReplaces: totals.replace - inert
   }
 }
 
@@ -501,15 +504,16 @@ function statusLabel(r: StackResult, plain = false): string {
 /**
  * Returns a GitHub-flavoured alert block for destructive changes, or empty string.
  * Failures are already visible in the summary line; the callout is purely for
- * destroy/replace so reviewers can't miss them.
+ * destroy/replace so reviewers can't miss them. A replace of a type that holds
+ * no remote object deletes nothing and is left out (INERT_TYPES in plan.ts).
  */
 function callouts(agg: Aggregate): string {
-  if (!agg.hasDestroys && !agg.hasReplaces) return ''
+  if (!agg.hasDestroys && agg.cautionReplaces === 0) return ''
   const parts: string[] = []
   if (agg.totals.destroy > 0)
     parts.push(`**\`${agg.totals.destroy} destroy\`**`)
-  if (agg.totals.replace > 0)
-    parts.push(`**\`${agg.totals.replace} replace (destroy+create)\`**`)
+  if (agg.cautionReplaces > 0)
+    parts.push(`**\`${agg.cautionReplaces} replace (destroy+create)\`**`)
   return `> [!CAUTION]\n> ${parts.join(' · ')} — these operations permanently delete resources`
 }
 
