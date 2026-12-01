@@ -1,0 +1,42 @@
+terraform_data.record: Refreshing state... [id=f4b74684-51f7-c592-1b13-60df5ac9b1f5]
+local_file.data: Refreshing state... [id=356a192b7913b04c54574d18c28d46e6395428ab]
+null_resource.hook: Refreshing state... [id=1405564920100785553]
+time_sleep.wait: Refreshing state... [id=2026-11-30T15:51:53Z]
+
+Terraform used the selected providers to generate the following execution
+plan. Resource actions are indicated with the following symbols:
+-/+ destroy and then create replacement
+
+Terraform will perform the following actions:
+
+  # null_resource.hook must be replaced
+-/+ resource "null_resource" "hook" {
+      ~ id       = "1405564920100785553" -> (known after apply)
+      ~ triggers = { # forces replacement
+          ~ "v" = "1" -> "2"
+        }
+    }
+
+  # terraform_data.record must be replaced
+-/+ resource "terraform_data" "record" {
+      ~ id               = "f4b74684-51f7-c592-1b13-60df5ac9b1f5" -> (known after apply)
+      ~ triggers_replace = "1" -> "2"
+    }
+
+  # time_sleep.wait must be replaced
+-/+ resource "time_sleep" "wait" {
+      ~ id              = "2026-11-30T15:51:53Z" -> (known after apply)
+      ~ triggers        = { # forces replacement
+          ~ "v" = "1" -> "2"
+        }
+        # (1 unchanged attribute hidden)
+    }
+
+Plan: 3 to add, 0 to change, 3 to destroy.
+
+─────────────────────────────────────────────────────────────────────────────
+
+Saved the plan to: out/replace-stateless/plan.tfplan
+
+To perform exactly these actions, run the following command to apply:
+    terraform apply "out/replace-stateless/plan.tfplan"

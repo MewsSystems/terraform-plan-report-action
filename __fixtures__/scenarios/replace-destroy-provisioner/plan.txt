@@ -1,0 +1,32 @@
+
+Terraform used the selected providers to generate the following execution
+plan. Resource actions are indicated with the following symbols:
+-/+ destroy and then create replacement
+
+Terraform will perform the following actions:
+
+  # terraform_data.cleanup must be replaced
+-/+ resource "terraform_data" "cleanup" {
+      ~ id               = "989f2d9a-d3cb-8306-0037-db6c6dd86eb7" -> (known after apply)
+      ~ triggers_replace = "1" -> "2"
+    }
+
+  # terraform_data.hook must be replaced
+-/+ resource "terraform_data" "hook" {
+      ~ id               = "ee74d40c-8915-8d08-2fc8-c2b3f9f788b1" -> (known after apply)
+      ~ triggers_replace = "1" -> "2"
+    }
+
+  # terraform_data.plain must be replaced
+-/+ resource "terraform_data" "plain" {
+      ~ id               = "75a3e5c8-f945-24e9-f3f1-3ffde0345abf" -> (known after apply)
+      ~ triggers_replace = "1" -> "2"
+    }
+
+  # module.m.terraform_data.this must be replaced
+-/+ resource "terraform_data" "this" {
+      ~ id               = "0bf882d6-23b6-bd4c-646c-4515352729c8" -> (known after apply)
+      ~ triggers_replace = "1" -> "2"
+    }
+
+Plan: 4 to add, 0 to change, 4 to destroy.

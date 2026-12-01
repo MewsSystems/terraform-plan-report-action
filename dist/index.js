@@ -34596,10 +34596,11 @@ async function analyzeStack(stack) {
     let counts = null;
     let replaced = [];
     let destroyed = [];
+    let replacedInert = [];
     if (!failed) {
         try {
             ;
-            ({ counts, replaced, destroyed } = analyzePlanJson(await readFile(stack.plan_json, 'utf8')));
+            ({ counts, replaced, destroyed, replacedInert } = analyzePlanJson(await readFile(stack.plan_json, 'utf8')));
         }
         catch {
             failed = true;
@@ -34613,6 +34614,7 @@ async function analyzeStack(stack) {
         counts,
         replaced,
         destroyed,
+        replacedInert,
         planText,
         warnings,
         errors,
@@ -34646,6 +34648,12 @@ function cleanPlanText(text) {
         .replace(/\n{3,}/g, '\n\n')
         .trim();
 }
+/** Types with no remote object: a replace deletes nothing (random_* and time_static are out: others read their values). */
+const INERT_TYPES = new Set([
+    'terraform_data',
+    'null_resource',
+    'time_sleep'
+]);
 function analyzePlanJson(raw) {
     const json = JSON.parse(raw);
     const counts = {
@@ -34659,6 +34667,7 @@ function analyzePlanJson(raw) {
     };
     const replaced = [];
     const destroyed = [];
+    const replacedInert = [];
     for (const rc of json.resource_changes ?? []) {
         const actions = rc.change?.actions ?? [];
         const has = (a) => actions.includes(a);
@@ -34668,8 +34677,11 @@ function analyzePlanJson(raw) {
             counts.move++;
         if (has('create') && has('delete')) {
             counts.replace++;
-            if (rc.address != null)
+            if (rc.address != null) {
                 replaced.push(rc.address);
+                if (rc.type != null && INERT_TYPES.has(rc.type))
+                    replacedInert.push(rc.address);
+            }
         }
         else if (actions.length === 1 && has('forget')) {
             // TF 1.7+: removed block with lifecycle { destroy = false }
@@ -34688,7 +34700,7 @@ function analyzePlanJson(raw) {
         }
         // no-op and read are not surfaced.
     }
-    return { counts, replaced, destroyed };
+    return { counts, replaced, destroyed, replacedInert };
 }
 /**
  * Pull Terraform diagnostics out of plan text.
@@ -34854,6 +34866,7 @@ function aggregate(results) {
     let warnings = 0;
     let stacksWithWarnings = 0;
     let failed = 0;
+    let inert = 0;
     for (const r of results) {
         if (r.counts) {
             totals.add += r.counts.add;
@@ -34863,6 +34876,7 @@ function aggregate(results) {
             totals.import += r.counts.import;
             totals.forget += r.counts.forget;
             totals.move += r.counts.move;
+            inert += r.replacedInert.length;
         }
         if (r.failed)
             failed++;
@@ -34879,7 +34893,9 @@ function aggregate(results) {
         stacksWithWarnings,
         totals,
         hasDestroys: totals.destroy > 0,
-        hasReplaces: totals.replace > 0
+        hasReplaces: totals.replace > 0,
+        cautionReplaces: totals.replace - inert,
+        inertReplaces: inert
     };
 }
 /**
@@ -35265,19 +35281,24 @@ function statusLabel(r, plain = false) {
     return label;
 }
 /**
- * Returns a GitHub-flavoured alert block for destructive changes, or empty string.
- * Failures are already visible in the summary line; the callout is purely for
- * destroy/replace so reviewers can't miss them.
+ * Returns the GitHub-flavoured alert blocks for destructive changes, or empty string.
+ * Failures are already visible in the summary line; the callouts are purely for
+ * destroy/replace so reviewers can't miss them. A replace of INERT_TYPES (plan.ts)
+ * gets a NOTE instead: the plan JSON never says whether a provisioner runs at destroy.
  */
 function callouts(agg) {
-    if (!agg.hasDestroys && !agg.hasReplaces)
-        return '';
-    const parts = [];
-    if (agg.totals.destroy > 0)
-        parts.push(`**\`${agg.totals.destroy} destroy\`**`);
-    if (agg.totals.replace > 0)
-        parts.push(`**\`${agg.totals.replace} replace (destroy+create)\`**`);
-    return `> [!CAUTION]\n> ${parts.join(' · ')} — these operations permanently delete resources`;
+    const blocks = [];
+    if (agg.hasDestroys || agg.cautionReplaces > 0) {
+        const parts = [];
+        if (agg.totals.destroy > 0)
+            parts.push(`**\`${agg.totals.destroy} destroy\`**`);
+        if (agg.cautionReplaces > 0)
+            parts.push(`**\`${agg.cautionReplaces} replace (destroy+create)\`**`);
+        blocks.push(`> [!CAUTION]\n> ${parts.join(' · ')} — these operations permanently delete resources`);
+    }
+    if (agg.inertReplaces > 0)
+        blocks.push(`> [!NOTE]\n> **\`${agg.inertReplaces} replace\`** of \`terraform_data\`, \`null_resource\` or \`time_sleep\` — these hold no cloud resource, so a replace deletes nothing unless the resource has a \`when = destroy\` provisioner, which the plan does not show`);
+    return blocks.join('\n\n');
 }
 /**
  * Alerts the reviewer when any section warns or fails, linking each flagged

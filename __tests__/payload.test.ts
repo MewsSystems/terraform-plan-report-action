@@ -39,6 +39,7 @@ function stackResult(over: Partial<StackResult>): StackResult {
     },
     replaced: [],
     destroyed: [],
+    replacedInert: [],
     planText: '',
     warnings: [],
     errors: [],

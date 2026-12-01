@@ -8,6 +8,7 @@ import {
   renderSummaryFallback
 } from '../src/render.js'
 import { MAX_COMMENT_LENGTH } from '../src/comment.js'
+import { analyzeStack } from '../src/plan.js'
 import type { ReportContext, Section, StackResult } from '../src/types.js'
 
 const ctx: ReportContext = {
@@ -38,6 +39,7 @@ function stack(over: Partial<StackResult>): StackResult {
     counts: { ...zeroCounts },
     replaced: [],
     destroyed: [],
+    replacedInert: [],
     planText: 'No changes.',
     warnings: [],
     errors: [],
@@ -180,6 +182,97 @@ describe('all 7 operations rendered', () => {
     expect(report).toContain('[!CAUTION]')
     expect(report).toContain('**`1 destroy`**')
     expect(report).toContain('**`2 replace (destroy+create)`**')
+  })
+})
+
+describe('caution callout and replaces that delete nothing', () => {
+  const inert = [
+    'module.app.module.atlas_catalog_record[0].terraform_data.this',
+    'null_resource.hook'
+  ]
+
+  it('shows a note, not a caution, when every replace is inert', () => {
+    const report = renderFullReport(
+      [
+        stack({
+          counts: { ...zeroCounts, add: 1, replace: 2 },
+          replaced: inert,
+          replacedInert: inert
+        })
+      ],
+      ['summary'],
+      ctx
+    )
+    expect(report).not.toContain('[!CAUTION]')
+    expect(report).toContain('> [!NOTE]')
+    expect(report).toContain(
+      '> **`2 replace`** of `terraform_data`, `null_resource` or `time_sleep` — these hold no cloud resource, so a replace deletes nothing unless the resource has a `when = destroy` provisioner, which the plan does not show'
+    )
+    // the operations table still counts them
+    expect(report).toContain('| stack | 1 | **2** | ✅ |')
+  })
+
+  it('counts only the replaces that delete something', () => {
+    const agg = aggregate([
+      stack({
+        counts: { ...zeroCounts, replace: 3 },
+        replaced: [...inert, 'azurerm_storage_account.this'],
+        replacedInert: inert
+      })
+    ])
+    expect(agg.hasReplaces).toBe(true)
+    expect(agg.cautionReplaces).toBe(1)
+    expect(agg.inertReplaces).toBe(2)
+    const report = renderFullReport(
+      [
+        stack({
+          counts: { ...zeroCounts, replace: 3 },
+          replaced: [...inert, 'azurerm_storage_account.this'],
+          replacedInert: inert
+        })
+      ],
+      ['summary'],
+      ctx
+    )
+    expect(report).toContain(
+      '> **`1 replace (destroy+create)`** — these operations permanently delete resources'
+    )
+    expect(report).toContain(
+      '> **`2 replace`** of `terraform_data`, `null_resource` or `time_sleep` — these hold no cloud resource, so a replace deletes nothing unless the resource has a `when = destroy` provisioner, which the plan does not show'
+    )
+  })
+
+  it('still raises caution for a plain destroy of an inert type', () => {
+    const report = renderFullReport(
+      [
+        stack({
+          counts: { ...zeroCounts, destroy: 1 },
+          destroyed: ['terraform_data.this']
+        })
+      ],
+      ['summary'],
+      ctx
+    )
+    expect(report).toContain(
+      '> **`1 destroy`** — these operations permanently delete resources'
+    )
+    expect(report).not.toContain('[!NOTE]')
+  })
+
+  it('flags a replace whose resource has a destroy-time provisioner', async () => {
+    // plan JSON carries provisioners as {type, expressions}, never `when`
+    const r = await analyzeStack({
+      name: 'replace-destroy-provisioner',
+      plan_file: '__fixtures__/scenarios/replace-destroy-provisioner/plan.txt',
+      plan_json: '__fixtures__/scenarios/replace-destroy-provisioner/plan.json'
+    })
+    expect(r.replacedInert).toContain('terraform_data.cleanup')
+    expect(r.replacedInert).toContain('module.m.terraform_data.this')
+    const report = renderComment([r], ctx, ctx.runUrl)
+    expect(report).toContain('> [!NOTE]')
+    expect(report).toContain(
+      '> **`4 replace`** of `terraform_data`, `null_resource` or `time_sleep` — these hold no cloud resource, so a replace deletes nothing unless the resource has a `when = destroy` provisioner, which the plan does not show'
+    )
   })
 })
 

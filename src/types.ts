@@ -95,6 +95,8 @@ export interface StackResult {
   counts: PlanCounts | null
   replaced: string[]
   destroyed: string[]
+  /** The replaced addresses whose type holds no remote object (INERT_TYPES in plan.ts). */
+  replacedInert: string[]
   /** Raw `terraform show -no-color` text, for the per-stack plan block. */
   planText: string
   /** Cleaned Terraform warning diagnostics. */
@@ -115,6 +117,10 @@ export interface Aggregate {
   totals: PlanCounts
   hasDestroys: boolean
   hasReplaces: boolean
+  /** Replaces the CAUTION banner counts: every replace but those in replacedInert. */
+  cautionReplaces: number
+  /** Replaces of INERT_TYPES, shown in a NOTE instead of the CAUTION banner. */
+  inertReplaces: number
 }
 
 /** Run-level context woven into the report header and footer. */

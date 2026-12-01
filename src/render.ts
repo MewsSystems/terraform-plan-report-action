@@ -25,6 +25,7 @@ export function aggregate(results: StackResult[]): Aggregate {
   let warnings = 0
   let stacksWithWarnings = 0
   let failed = 0
+  let inert = 0
 
   for (const r of results) {
     if (r.counts) {
@@ -35,6 +36,7 @@ export function aggregate(results: StackResult[]): Aggregate {
       totals.import += r.counts.import
       totals.forget += r.counts.forget
       totals.move += r.counts.move
+      inert += r.replacedInert.length
     }
     if (r.failed) failed++
     if (r.warnings.length > 0) {
@@ -51,7 +53,9 @@ export function aggregate(results: StackResult[]): Aggregate {
     stacksWithWarnings,
     totals,
     hasDestroys: totals.destroy > 0,
-    hasReplaces: totals.replace > 0
+    hasReplaces: totals.replace > 0,
+    cautionReplaces: totals.replace - inert,
+    inertReplaces: inert
   }
 }
 
@@ -499,18 +503,28 @@ function statusLabel(r: StackResult, plain = false): string {
 }
 
 /**
- * Returns a GitHub-flavoured alert block for destructive changes, or empty string.
- * Failures are already visible in the summary line; the callout is purely for
- * destroy/replace so reviewers can't miss them.
+ * Returns the GitHub-flavoured alert blocks for destructive changes, or empty string.
+ * Failures are already visible in the summary line; the callouts are purely for
+ * destroy/replace so reviewers can't miss them. A replace of INERT_TYPES (plan.ts)
+ * gets a NOTE instead: the plan JSON never says whether a provisioner runs at destroy.
  */
 function callouts(agg: Aggregate): string {
-  if (!agg.hasDestroys && !agg.hasReplaces) return ''
-  const parts: string[] = []
-  if (agg.totals.destroy > 0)
-    parts.push(`**\`${agg.totals.destroy} destroy\`**`)
-  if (agg.totals.replace > 0)
-    parts.push(`**\`${agg.totals.replace} replace (destroy+create)\`**`)
-  return `> [!CAUTION]\n> ${parts.join(' · ')} — these operations permanently delete resources`
+  const blocks: string[] = []
+  if (agg.hasDestroys || agg.cautionReplaces > 0) {
+    const parts: string[] = []
+    if (agg.totals.destroy > 0)
+      parts.push(`**\`${agg.totals.destroy} destroy\`**`)
+    if (agg.cautionReplaces > 0)
+      parts.push(`**\`${agg.cautionReplaces} replace (destroy+create)\`**`)
+    blocks.push(
+      `> [!CAUTION]\n> ${parts.join(' · ')} — these operations permanently delete resources`
+    )
+  }
+  if (agg.inertReplaces > 0)
+    blocks.push(
+      `> [!NOTE]\n> **\`${agg.inertReplaces} replace\`** of \`terraform_data\`, \`null_resource\` or \`time_sleep\` — these hold no cloud resource, so a replace deletes nothing unless the resource has a \`when = destroy\` provisioner, which the plan does not show`
+    )
+  return blocks.join('\n\n')
 }
 
 /**
