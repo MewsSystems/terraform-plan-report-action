@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.2](https://github.com/MewsSystems/terraform-plan-report-action/compare/v1.2.1...v1.2.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* show replaces that delete nothing in a NOTE, not the CAUTION banner (CLOUD-3629) ([#28](https://github.com/MewsSystems/terraform-plan-report-action/issues/28)) ([bf5a21c](https://github.com/MewsSystems/terraform-plan-report-action/commit/bf5a21ce863b29402b5e7dcb757a5680472da72e))
+
 ## [1.2.1](https://github.com/MewsSystems/terraform-plan-report-action/compare/v1.2.0...v1.2.1) (2026-11-23)
 
 
