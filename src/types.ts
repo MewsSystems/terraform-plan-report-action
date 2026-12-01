@@ -119,6 +119,8 @@ export interface Aggregate {
   hasReplaces: boolean
   /** Replaces the CAUTION banner counts: every replace but those in replacedInert. */
   cautionReplaces: number
+  /** Replaces of INERT_TYPES, shown in a NOTE instead of the CAUTION banner. */
+  inertReplaces: number
 }
 
 /** Run-level context woven into the report header and footer. */

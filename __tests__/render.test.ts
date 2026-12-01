@@ -8,6 +8,7 @@ import {
   renderSummaryFallback
 } from '../src/render.js'
 import { MAX_COMMENT_LENGTH } from '../src/comment.js'
+import { analyzeStack } from '../src/plan.js'
 import type { ReportContext, Section, StackResult } from '../src/types.js'
 
 const ctx: ReportContext = {
@@ -190,7 +191,7 @@ describe('caution callout and replaces that delete nothing', () => {
     'null_resource.hook'
   ]
 
-  it('raises no caution when every replace is inert', () => {
+  it('shows a note, not a caution, when every replace is inert', () => {
     const report = renderFullReport(
       [
         stack({
@@ -203,6 +204,10 @@ describe('caution callout and replaces that delete nothing', () => {
       ctx
     )
     expect(report).not.toContain('[!CAUTION]')
+    expect(report).toContain('> [!NOTE]')
+    expect(report).toContain(
+      '> **`2 replace`** of `terraform_data`, `null_resource` or `time_sleep` — these hold no cloud resource, so a replace deletes nothing unless the resource has a `when = destroy` provisioner, which the plan does not show'
+    )
     // the operations table still counts them
     expect(report).toContain('| stack | 1 | **2** | ✅ |')
   })
@@ -217,6 +222,7 @@ describe('caution callout and replaces that delete nothing', () => {
     ])
     expect(agg.hasReplaces).toBe(true)
     expect(agg.cautionReplaces).toBe(1)
+    expect(agg.inertReplaces).toBe(2)
     const report = renderFullReport(
       [
         stack({
@@ -230,6 +236,9 @@ describe('caution callout and replaces that delete nothing', () => {
     )
     expect(report).toContain(
       '> **`1 replace (destroy+create)`** — these operations permanently delete resources'
+    )
+    expect(report).toContain(
+      '> **`2 replace`** of `terraform_data`, `null_resource` or `time_sleep` — these hold no cloud resource, so a replace deletes nothing unless the resource has a `when = destroy` provisioner, which the plan does not show'
     )
   })
 
@@ -246,6 +255,23 @@ describe('caution callout and replaces that delete nothing', () => {
     )
     expect(report).toContain(
       '> **`1 destroy`** — these operations permanently delete resources'
+    )
+    expect(report).not.toContain('[!NOTE]')
+  })
+
+  it('flags a replace whose resource has a destroy-time provisioner', async () => {
+    // plan JSON carries provisioners as {type, expressions}, never `when`
+    const r = await analyzeStack({
+      name: 'replace-destroy-provisioner',
+      plan_file: '__fixtures__/scenarios/replace-destroy-provisioner/plan.txt',
+      plan_json: '__fixtures__/scenarios/replace-destroy-provisioner/plan.json'
+    })
+    expect(r.replacedInert).toContain('terraform_data.cleanup')
+    expect(r.replacedInert).toContain('module.m.terraform_data.this')
+    const report = renderComment([r], ctx, ctx.runUrl)
+    expect(report).toContain('> [!NOTE]')
+    expect(report).toContain(
+      '> **`4 replace`** of `terraform_data`, `null_resource` or `time_sleep` — these hold no cloud resource, so a replace deletes nothing unless the resource has a `when = destroy` provisioner, which the plan does not show'
     )
   })
 })

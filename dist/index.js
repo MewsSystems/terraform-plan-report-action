@@ -34894,7 +34894,8 @@ function aggregate(results) {
         totals,
         hasDestroys: totals.destroy > 0,
         hasReplaces: totals.replace > 0,
-        cautionReplaces: totals.replace - inert
+        cautionReplaces: totals.replace - inert,
+        inertReplaces: inert
     };
 }
 /**
@@ -35280,20 +35281,24 @@ function statusLabel(r, plain = false) {
     return label;
 }
 /**
- * Returns a GitHub-flavoured alert block for destructive changes, or empty string.
- * Failures are already visible in the summary line; the callout is purely for
- * destroy/replace so reviewers can't miss them. A replace of a type that holds
- * no remote object deletes nothing and is left out (INERT_TYPES in plan.ts).
+ * Returns the GitHub-flavoured alert blocks for destructive changes, or empty string.
+ * Failures are already visible in the summary line; the callouts are purely for
+ * destroy/replace so reviewers can't miss them. A replace of INERT_TYPES (plan.ts)
+ * gets a NOTE instead: the plan JSON never says whether a provisioner runs at destroy.
  */
 function callouts(agg) {
-    if (!agg.hasDestroys && agg.cautionReplaces === 0)
-        return '';
-    const parts = [];
-    if (agg.totals.destroy > 0)
-        parts.push(`**\`${agg.totals.destroy} destroy\`**`);
-    if (agg.cautionReplaces > 0)
-        parts.push(`**\`${agg.cautionReplaces} replace (destroy+create)\`**`);
-    return `> [!CAUTION]\n> ${parts.join(' · ')} — these operations permanently delete resources`;
+    const blocks = [];
+    if (agg.hasDestroys || agg.cautionReplaces > 0) {
+        const parts = [];
+        if (agg.totals.destroy > 0)
+            parts.push(`**\`${agg.totals.destroy} destroy\`**`);
+        if (agg.cautionReplaces > 0)
+            parts.push(`**\`${agg.cautionReplaces} replace (destroy+create)\`**`);
+        blocks.push(`> [!CAUTION]\n> ${parts.join(' · ')} — these operations permanently delete resources`);
+    }
+    if (agg.inertReplaces > 0)
+        blocks.push(`> [!NOTE]\n> **\`${agg.inertReplaces} replace\`** of \`terraform_data\`, \`null_resource\` or \`time_sleep\` — these hold no cloud resource, so a replace deletes nothing unless the resource has a \`when = destroy\` provisioner, which the plan does not show`);
+    return blocks.join('\n\n');
 }
 /**
  * Alerts the reviewer when any section warns or fails, linking each flagged
