@@ -2,53 +2,42 @@ import { readFile } from 'node:fs/promises'
 import type { PlanCounts, StackInput, StackResult } from './types.js'
 
 /**
- * Analyze one stack: read its plan text, derive exact counts from plan_json
- * when present, and extract Terraform diagnostics. Never throws; a missing
- * plan file or an error diagnostic is recorded as a failed stack.
+ * Analyze one stack: counts and diagnostics from its `terraform plan -json`
+ * stream, plan text for display. Never throws; a missing file or an error
+ * diagnostic is recorded as a failed stack.
  */
 export async function analyzeStack(stack: StackInput): Promise<StackResult> {
-  let planText = ''
-  let failed = false
+  let stream: StreamAnalysis | undefined
   let readError: string | undefined
 
   try {
-    planText = await readFile(stack.plan_file, 'utf8')
+    stream = analyzePlanStream(await readFile(stack.plan_stream, 'utf8'))
   } catch {
-    failed = true
-    readError = `Plan file not found: ${stack.plan_file}`
+    readError = `Plan stream not found: ${stack.plan_stream}`
   }
 
-  // Diagnostics are pulled from the raw text (refresh lines never match), then
-  // the text is cleaned for display so the Plan details block shows the diff,
-  // not megabytes of state-refresh chatter.
-  const { warnings, errors } = extractDiagnostics(planText)
-  planText = cleanPlanText(planText)
-  if (errors.length > 0) failed = true
+  const warnings = stream?.warnings ?? []
+  const errors = stream?.errors ?? []
+  let failed = stream === undefined || errors.length > 0
 
-  let counts: PlanCounts | null = null
-  let replaced: string[] = []
-  let destroyed: string[] = []
-  let changed: string[] = []
-  let replacedInert: string[] = []
+  let planText = ''
   if (!failed) {
     try {
-      ;({ counts, replaced, destroyed, changed, replacedInert } =
-        analyzePlanJson(await readFile(stack.plan_json, 'utf8')))
+      planText = cleanPlanText(await readFile(stack.plan_file, 'utf8'))
     } catch {
       failed = true
-      readError =
-        readError ?? `Plan JSON not found or invalid: ${stack.plan_json}`
+      readError = `Plan file not found: ${stack.plan_file}`
     }
   }
 
   return {
     name: stack.name,
     failed,
-    counts,
-    replaced,
-    destroyed,
-    changed,
-    replacedInert,
+    counts: failed || !stream ? null : stream.counts,
+    replaced: failed || !stream ? [] : stream.replaced,
+    destroyed: failed || !stream ? [] : stream.destroyed,
+    changed: failed || !stream ? [] : stream.changed,
+    replacedInert: failed || !stream ? [] : stream.replacedInert,
     planText,
     warnings,
     errors,
@@ -66,8 +55,8 @@ export async function analyzeStack(stack: StackInput): Promise<StackResult> {
  *
  * Deterministic and safe: it only drops Terraform's own refresh log lines
  * (matched by the fixed phrases below), never the execution plan, drift notes,
- * or diagnostics. Counts and statuses come from plan_json, so nothing derived
- * is affected.
+ * or diagnostics. Counts and statuses come from the plan stream, so nothing
+ * derived is affected.
  *
  * The match is anchored to column 0 (refresh lines always start with the bare
  * resource address) so an indented diff line whose author-controlled value
@@ -85,24 +74,6 @@ export function cleanPlanText(text: string): string {
     .trim()
 }
 
-interface ResourceChange {
-  address?: string
-  type?: string
-  // importing is nested inside change, not at the resource_change top level.
-  change?: { actions?: string[]; importing?: unknown }
-  // Present when a moved block renamed this resource (TF 1.1+).
-  previous_address?: string
-}
-
-interface PlanJson {
-  resource_changes?: ResourceChange[]
-}
-
-/** Derive exact counts from `terraform show -json`. Uses Terraform's own action vocabulary. */
-export function countsFromPlanJson(raw: string): PlanCounts {
-  return analyzePlanJson(raw).counts
-}
-
 /** Types with no remote object: a replace deletes nothing (random_* and time_static are out: others read their values). */
 export const INERT_TYPES: ReadonlySet<string> = new Set([
   'terraform_data',
@@ -110,14 +81,60 @@ export const INERT_TYPES: ReadonlySet<string> = new Set([
   'time_sleep'
 ])
 
-export function analyzePlanJson(raw: string): {
+export const SUPPORTED_UI_MAJOR = '1'
+export const MAX_STRAY_LINES = 40
+
+interface StreamResource {
+  addr?: unknown
+  resource_type?: unknown
+}
+
+interface StreamChange {
+  resource?: StreamResource
+  action?: unknown
+  importing?: unknown
+  previous_resource?: unknown
+}
+
+interface StreamDiagnostic {
+  severity?: unknown
+  summary?: unknown
+  detail?: unknown
+  address?: unknown
+  range?: { filename?: unknown; start?: { line?: unknown } }
+}
+
+interface StreamMessage {
+  type?: unknown
+  ui?: unknown
+  change?: StreamChange
+  changes?: { operation?: unknown }
+  diagnostic?: StreamDiagnostic
+}
+
+export interface StreamAnalysis {
   counts: PlanCounts
   replaced: string[]
   destroyed: string[]
   changed: string[]
   replacedInert: string[]
-} {
-  const json = JSON.parse(raw) as PlanJson
+  warnings: string[]
+  errors: string[]
+}
+
+const UNCOUNTED_ACTIONS: ReadonlySet<string> = new Set([
+  'noop',
+  'read',
+  'move',
+  'import'
+])
+
+/**
+ * Read a `terraform plan -json` stream (one JSON message per line). Counts use
+ * Terraform's own action vocabulary. A stream that cannot be trusted to be a
+ * complete plan yields an error instead of partial counts.
+ */
+export function analyzePlanStream(raw: string): StreamAnalysis {
   const counts: PlanCounts = {
     add: 0,
     change: 0,
@@ -131,78 +148,129 @@ export function analyzePlanJson(raw: string): {
   const destroyed: string[] = []
   const changed: string[] = []
   const replacedInert: string[] = []
+  const warnings: string[] = []
+  const errors: string[] = []
+  const stray: string[] = []
+  let ui: string | undefined
+  let planned = false
 
-  for (const rc of json.resource_changes ?? []) {
-    const actions = rc.change?.actions ?? []
-    const has = (a: string): boolean => actions.includes(a)
-
-    if (rc.change?.importing != null) counts.import++
-    if (rc.previous_address != null) counts.move++
-
-    if (has('create') && has('delete')) {
-      counts.replace++
-      if (rc.address != null) {
-        replaced.push(rc.address)
-        if (rc.type != null && INERT_TYPES.has(rc.type))
-          replacedInert.push(rc.address)
-      }
-    } else if (actions.length === 1 && has('forget')) {
-      // TF 1.7+: removed block with lifecycle { destroy = false }
-      counts.forget++
-    } else if (actions.length === 1 && has('create')) {
-      counts.add++
-    } else if (actions.length === 1 && has('update')) {
-      counts.change++
-      if (rc.address != null) changed.push(rc.address)
-    } else if (actions.length === 1 && has('delete')) {
-      counts.destroy++
-      if (rc.address != null) destroyed.push(rc.address)
+  for (const line of raw.split('\n')) {
+    if (line.trim() === '') continue
+    const message = parseMessage(line)
+    if (message === undefined) {
+      stray.push(line)
+      continue
     }
-    // no-op and read are not surfaced.
+
+    if (message.type === 'version') {
+      if (typeof message.ui === 'string') ui = message.ui
+    } else if (message.type === 'diagnostic' && message.diagnostic) {
+      const text = formatDiagnostic(message.diagnostic)
+      if (message.diagnostic.severity === 'error') errors.push(text)
+      else warnings.push(text)
+    } else if (message.type === 'change_summary') {
+      if (message.changes?.operation === 'plan') planned = true
+    } else if (message.type === 'planned_change' && message.change) {
+      const { action, importing, previous_resource, resource } = message.change
+      const addr = typeof resource?.addr === 'string' ? resource.addr : null
+      const type = resource?.resource_type
+
+      if (importing != null) counts.import++
+      if (previous_resource != null) counts.move++
+
+      if (action === 'create') {
+        counts.add++
+      } else if (action === 'update') {
+        counts.change++
+        if (addr !== null) changed.push(addr)
+      } else if (action === 'delete') {
+        counts.destroy++
+        if (addr !== null) destroyed.push(addr)
+      } else if (action === 'replace') {
+        counts.replace++
+        if (addr !== null) {
+          replaced.push(addr)
+          if (typeof type === 'string' && INERT_TYPES.has(type))
+            replacedInert.push(addr)
+        }
+      } else if (action === 'remove') {
+        counts.forget++
+      } else if (typeof action !== 'string' || !UNCOUNTED_ACTIONS.has(action)) {
+        errors.push(
+          `Error: Unsupported change action ${JSON.stringify(action)} on ${addr ?? 'an unnamed resource'}. This version of the action cannot count it.`
+        )
+      }
+    }
   }
 
-  return { counts, replaced, destroyed, changed, replacedInert }
+  if (stray.length > 0) {
+    const shown = stray.slice(0, MAX_STRAY_LINES).join('\n')
+    const more = stray.length - MAX_STRAY_LINES
+    errors.push(
+      `Error: Terraform wrote output outside the JSON stream\n\n${shown}${more > 0 ? `\n… and ${more} more lines` : ''}`
+    )
+  }
+
+  if (ui === undefined) {
+    if (errors.length === 0) {
+      errors.push(
+        'Error: Not a `terraform plan -json` stream: it has no version message.'
+      )
+    }
+  } else if (ui.split('.')[0] !== SUPPORTED_UI_MAJOR) {
+    errors.push(
+      `Error: Unsupported Terraform machine-readable UI version ${JSON.stringify(ui)}. This action reads ${SUPPORTED_UI_MAJOR}.x.`
+    )
+  }
+
+  if (errors.length === 0 && !planned) {
+    errors.push(
+      'Error: The plan stream ended before Terraform reported a plan summary.'
+    )
+  }
+
+  return {
+    counts,
+    replaced,
+    destroyed,
+    changed,
+    replacedInert,
+    warnings,
+    errors
+  }
+}
+
+function parseMessage(line: string): StreamMessage | undefined {
+  try {
+    const value: unknown = JSON.parse(line)
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as StreamMessage)
+      : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
- * Pull Terraform diagnostics out of plan text.
- *
- * Two formats exist:
- *  1. Standard: framed with ╷…╵, every content line prefixed by │.
- *  2. Check-block assertions (TF 1.5+): bare Warning:/Error: at the start of a
- *     line, no ╷…╵ wrapper. Uses ├─ / │ box-drawing inside the source snippet
- *     but the outer framing characters are absent.
+ * Render a diagnostic the way Terraform's text output does, minus the source
+ * snippet: `snippet.values` carries the values of the referenced expressions.
  */
-export function extractDiagnostics(text: string): {
-  warnings: string[]
-  errors: string[]
-} {
-  const warnings: string[] = []
-  const errors: string[] = []
+export function formatDiagnostic(d: StreamDiagnostic): string {
+  const label = d.severity === 'error' ? 'Error' : 'Warning'
+  const summary = typeof d.summary === 'string' ? d.summary : ''
+  const blocks = [`${label}: ${summary}`.trimEnd()]
 
-  // Format 1: standard framed diagnostics (╷…╵)
-  const framedRe = /╷([\s\S]*?)╵/g
-  let match: RegExpExecArray | null
-  while ((match = framedRe.exec(text)) !== null) {
-    const body = match[1]
-      .split('\n')
-      .map((line) => line.replace(/^│ ?/, ''))
-      .join('\n')
-      .trim()
-    if (/^Warning:/.test(body)) warnings.push(body)
-    else if (/^Error:/.test(body)) errors.push(body)
+  const where: string[] = []
+  if (typeof d.address === 'string') where.push(`  with ${d.address},`)
+  const filename = d.range?.filename
+  const line = d.range?.start?.line
+  if (typeof filename === 'string' && typeof line === 'number') {
+    where.push(`  on ${filename} line ${line}`)
   }
+  if (where.length > 0) blocks.push(where.join('\n'))
 
-  // Format 2: unframed check-block diagnostics.
-  // Strip framed blocks first so │ Warning: lines inside them don't match.
-  const stripped = text.replace(/╷[\s\S]*?╵/g, '')
-  const unframedRe = /^((?:Warning|Error):.*(?:\n(?!(?:Warning|Error):).*)*)/gm
-  while ((match = unframedRe.exec(stripped)) !== null) {
-    const body = match[1].trim()
-    if (!body) continue
-    if (/^Warning:/.test(body)) warnings.push(body)
-    else if (/^Error:/.test(body)) errors.push(body)
+  if (typeof d.detail === 'string' && d.detail.trim() !== '') {
+    blocks.push(d.detail.trim())
   }
-
-  return { warnings, errors }
+  return blocks.join('\n\n')
 }

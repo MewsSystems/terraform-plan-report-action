@@ -65,7 +65,7 @@ the caution block.
 ## How it works
 
 ```text
-tf-plan (matrix, per stack):  init -> plan -> show -json -> write meta.json -> upload artifact
+tf-plan (matrix, per stack):  init -> plan -json -> show -> write meta.json -> upload artifact
         |
 tf-report (one job):  needs: [tf-plan]  if: always()
         | download all plan artifacts into plans/  ->  aggregate  ->  one report
@@ -73,7 +73,7 @@ tf-report (one job):  needs: [tf-plan]  if: always()
 ```
 
 Plan legs stay in the matrix and post nothing. Each leg uploads an artifact
-holding three files — `plan.txt`, `plan.json`, and `meta.json`. One report job
+holding three files — `plan.jsonl`, `plan.txt`, and `meta.json`. One report job
 downloads them all and renders everything. `if: always()` keeps a failing leg in
 the report.
 
@@ -81,20 +81,36 @@ the report.
 
 Each plan leg uploads one artifact whose contents are:
 
-| File        | Produced by                        | Purpose                                          |
-| ----------- | ---------------------------------- | ------------------------------------------------ |
-| `plan.txt`  | `terraform plan … \| tee plan.txt` | Diagnostics (warnings/errors) + full plan detail |
-| `plan.json` | `terraform show -json plan.tfplan` | Exact operation counts                           |
-| `meta.json` | the leg (`jq`)                     | `{ "stack": "<name>" }` — names the stack        |
+| File         | Produced by                             | Purpose                                     |
+| ------------ | --------------------------------------- | ------------------------------------------- |
+| `plan.jsonl` | `terraform plan -json -out plan.tfplan` | Exact operation counts, warnings and errors |
+| `plan.txt`   | `terraform show -no-color plan.tfplan`  | Plan details. Absent when the plan failed   |
+| `meta.json`  | the leg (`jq`)                          | `{ "stack": "<name>" }` — names the stack   |
 
 `meta.json` is **mandatory** and is the sole source of the stack's display name
 — the action never infers it from the artifact or directory name. Extend it
 additively (`order`, `priority`, …) later without changing anything else.
 
-> [!IMPORTANT] Capture `plan.txt` from the **live** plan
-> (`terraform plan … | tee plan.txt`), not `terraform show -no-color`.
-> `terraform show` on a saved plan file silently drops check-block warnings; the
-> live output preserves them.
+`plan.jsonl` is Terraform's
+[machine-readable UI](https://developer.hashicorp.com/terraform/internals/machine-readable-ui):
+one JSON message per line, naming each planned change and each diagnostic but
+carrying no attribute values. `plan.txt` is the diff Terraform renders for
+people, with sensitive values shown as `(sensitive value)`.
+
+> [!CAUTION] Never upload the saved plan file or the output of
+> `terraform show -json`. Both hold every value in clear text, including the
+> ones Terraform masks in `plan.txt`, and `terraform show -json` adds the whole
+> prior state. Delete the saved plan in the step that creates it.
+
+A value nobody marked `sensitive` still shows in `plan.txt`, as it does in the
+step log of a plain `terraform plan`. The action reads only the summary,
+location and detail of a diagnostic, never its source snippet, which can quote
+the values an expression read.
+
+The action accepts machine-readable UI version 1.x and marks a stack failed,
+instead of reporting partial counts, when the stream reports another major
+version, a change action the action cannot count, output that is not JSON (a
+crash), or no plan summary.
 
 ### Machine-readable payload
 
@@ -106,21 +122,21 @@ consumers: read it instead of parsing the markdown.
 <!-- tf-plan-report:data {"schema":1,"commit":"<sha>","stacks":[...]} -->
 ```
 
-| Field                        | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schema`                     | Payload version (`1`). Fields are only added within a version.                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `commit`                     | PR head SHA at render time (not the merge commit that was planned).                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `stacks[].stack`             | Stack name from `meta.json`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `stacks[].failed`            | `true` when the plan failed or its `plan.json` was unreadable; counts are then empty. Absent when false.                                                                                                                                                                                                                                                                                                                                                                                     |
-| `stacks[].counts`            | Non-zero ops only: `add`, `change`, `destroy`, `replace`, `import`, `forget`, `move`.                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `stacks[].replaced`          | Addresses of replaced resources. Absent when empty.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `stacks[].destroyed`         | Addresses of delete-only resources (replacements are in `replaced`, not both). Absent when empty.                                                                                                                                                                                                                                                                                                                                                                                            |
-| `stacks[].changed`           | Addresses of resources changed in place (actions exactly `update`; replacements are in `replaced`, not both). Addresses are post-move (`address`, not `previous_address`), and an update that also imports or moves is listed. Addresses only: not which attributes change, so the same address on two plans does not mean the same change. Capped at 100; `changedTruncated` marks capped or dropped. The first list dropped when the payload is over budget. Absent when empty or dropped. |
-| `stacks[].warnings`          | Terraform warnings: `{ "summary": string, "addresses": string[], "moreSimilar"?: number }`. `summary` is the text after `Warning:` on the first line, `addresses` the resources listed under it, `moreSimilar` the count from Terraform's "and N more similar warnings elsewhere" note. At most 5 per stack and 10 addresses each; addresses over 300 characters are dropped, never clipped. Absent when empty or dropped for size.                                                          |
-| `stacks[].truncated`         | `true` when a stack's `replaced` or `destroyed` list was capped at 100 each, or dropped to fit the payload size budget (20,000 characters).                                                                                                                                                                                                                                                                                                                                                  |
-| `stacks[].warningsTruncated` | `true` when warnings were capped or clipped as above, or left out to fit the size budget. When warnings are dropped for size this is the only signal, since `warnings` is then absent. Absent otherwise.                                                                                                                                                                                                                                                                                     |
-| `stacks[].changedTruncated`  | `true` when `changed` was capped at 100 or dropped to fit the size budget. When `changed` is dropped for size this is the only signal, since `changed` is then absent. Absent otherwise.                                                                                                                                                                                                                                                                                                     |
-| `omitted`                    | `true`, with no `stacks`, when even the list-free payload exceeds the size budget. Treat it as unreadable.                                                                                                                                                                                                                                                                                                                                                                                   |
+| Field                        | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `schema`                     | Payload version (`1`). Fields are only added within a version.                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `commit`                     | PR head SHA at render time (not the merge commit that was planned).                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `stacks[].stack`             | Stack name from `meta.json`.                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `stacks[].failed`            | `true` when the plan failed or its `plan.jsonl` was unreadable; counts are then empty. Absent when false.                                                                                                                                                                                                                                                                                                                                                                                  |
+| `stacks[].counts`            | Non-zero ops only: `add`, `change`, `destroy`, `replace`, `import`, `forget`, `move`.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `stacks[].replaced`          | Addresses of replaced resources. Absent when empty.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `stacks[].destroyed`         | Addresses of delete-only resources (replacements are in `replaced`, not both). Absent when empty.                                                                                                                                                                                                                                                                                                                                                                                          |
+| `stacks[].changed`           | Addresses of resources changed in place (action `update`; replacements are in `replaced`, not both). Addresses are post-move (the new address, not `previous_resource`), and an update that also imports or moves is listed. Addresses only: not which attributes change, so the same address on two plans does not mean the same change. Capped at 100; `changedTruncated` marks capped or dropped. The first list dropped when the payload is over budget. Absent when empty or dropped. |
+| `stacks[].warnings`          | Terraform warnings: `{ "summary": string, "addresses": string[], "moreSimilar"?: number }`. `summary` is the text after `Warning:` on the first line, `addresses` the resources listed under it, `moreSimilar` the count from Terraform's "and N more similar warnings elsewhere" note. At most 5 per stack and 10 addresses each; addresses over 300 characters are dropped, never clipped. Absent when empty or dropped for size.                                                        |
+| `stacks[].truncated`         | `true` when a stack's `replaced` or `destroyed` list was capped at 100 each, or dropped to fit the payload size budget (20,000 characters).                                                                                                                                                                                                                                                                                                                                                |
+| `stacks[].warningsTruncated` | `true` when warnings were capped or clipped as above, or left out to fit the size budget. When warnings are dropped for size this is the only signal, since `warnings` is then absent. Absent otherwise.                                                                                                                                                                                                                                                                                   |
+| `stacks[].changedTruncated`  | `true` when `changed` was capped at 100 or dropped to fit the size budget. When `changed` is dropped for size this is the only signal, since `changed` is then absent. Absent otherwise.                                                                                                                                                                                                                                                                                                   |
+| `omitted`                    | `true`, with no `stacks`, when even the list-free payload exceeds the size budget. Treat it as unreadable.                                                                                                                                                                                                                                                                                                                                                                                 |
 
 An absent count is 0 and an absent `failed` is false. An absent list is empty
 unless `truncated` (for `replaced` and `destroyed`), `warningsTruncated` or
@@ -171,10 +187,10 @@ tf-plan:
     - name: Plan
       working-directory: ${{ matrix.env }}
       run: |
-        set -o pipefail
+        trap 'rm -f plan.tfplan' EXIT
         terraform init
-        terraform plan -no-color -out plan.tfplan 2>&1 | tee plan.txt
-        terraform show -json plan.tfplan > plan.json
+        terraform plan -no-color -json -out plan.tfplan > plan.jsonl
+        terraform show -no-color plan.tfplan | tee plan.txt
 
     - name: Write meta.json
       if: always() # a failed leg still reports, so its meta.json must exist
@@ -188,8 +204,8 @@ tf-plan:
       with:
         name: tf-plan-${{ vars.SERVICE_NAME }}-${{ matrix.env }}
         path: |
+          ${{ matrix.env }}/plan.jsonl
           ${{ matrix.env }}/plan.txt
-          ${{ matrix.env }}/plan.json
           ${{ matrix.env }}/meta.json
         if-no-files-found: warn
 ```
@@ -224,18 +240,18 @@ name.
 message) on structural problems that mean a broken pipeline: `plans-dir`
 missing, no subdirectories, a subdirectory with no `meta.json`, or a `meta.json`
 without a string `stack`. It stays graceful on run outcomes: a leg that failed
-to plan (missing or partial `plan.txt`/`plan.json`) is recorded as a failed
+to plan (missing or partial `plan.jsonl`/`plan.txt`) is recorded as a failed
 stack and still appears in the report.
 
 ### Inputs
 
-| Input            | Required | Default                        | Description                                                                                                                       |
-| ---------------- | -------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `plans-dir`      | yes      |                                | Directory of downloaded plan artifacts, one subdir per stack (`meta.json` + `plan.txt` + `plan.json`). The sole source of stacks. |
-| `show`           | no       | `summary,plan,warnings,errors` | Native sections to render, in order.                                                                                              |
-| `sections-dir`   | no       |                                | Directory of custom-section JSON files (add-ons: tags, policy, cost, drift). Absent = Terraform-native report only.               |
-| `github-token`   | no       | `${{ github.token }}`          | Token used to upsert the comment.                                                                                                 |
-| `comment-marker` | no       | `<!-- tf-plan-report -->`      | Hidden marker used to find and update the comment.                                                                                |
+| Input            | Required | Default                        | Description                                                                                                                        |
+| ---------------- | -------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `plans-dir`      | yes      |                                | Directory of downloaded plan artifacts, one subdir per stack (`meta.json` + `plan.jsonl` + `plan.txt`). The sole source of stacks. |
+| `show`           | no       | `summary,plan,warnings,errors` | Native sections to render, in order.                                                                                               |
+| `sections-dir`   | no       |                                | Directory of custom-section JSON files (add-ons: tags, policy, cost, drift). Absent = Terraform-native report only.                |
+| `github-token`   | no       | `${{ github.token }}`          | Token used to upsert the comment.                                                                                                  |
+| `comment-marker` | no       | `<!-- tf-plan-report -->`      | Hidden marker used to find and update the comment.                                                                                 |
 
 ### Outputs
 
@@ -343,8 +359,11 @@ npm test -- -u                 # update snapshots after intended render changes
 Tests live in `__tests__/` (one file per source module). The GitHub toolkit is
 mocked via `__fixtures__/`; the action is exercised through the same `plans-dir`
 scan CI runs, against real fixture trees in `__fixtures__/plans-dir/` and
-`__fixtures__/scenarios/` (each subdir is a stack: `meta.json` + `plan.txt` +
-`plan.json`). Those fixtures double as worked examples of the artifact layout.
+`__fixtures__/scenarios/` (each subdir is a stack: `meta.json` + `plan.jsonl` +
+`plan.txt`). Those fixtures double as worked examples of the artifact layout.
+`script/generate-fixtures` rebuilds them from the configurations in
+`__fixtures__/terraform/` with the `terraform` on your `PATH`; run it after a
+Terraform upgrade to see whether the stream changed.
 
 ### Lint and format
 
@@ -392,12 +411,13 @@ PLANS_DIR=path SECTIONS_DIR=path npm run preview    # your own downloaded artifa
 ### Generate real plans
 
 Any Terraform dir produces the three files a plan artifact carries. Lay them out
-one directory per stack (`<stack>/plan.txt`, `plan.json`, `meta.json`) and point
-`PLANS_DIR` at the parent:
+one directory per stack (`<stack>/plan.jsonl`, `plan.txt`, `meta.json`) and
+point `PLANS_DIR` at the parent:
 
 ```bash
-terraform plan -no-color -out plan.tfplan 2>&1 | tee plan.txt   # live output preserves check-block warnings
-terraform show -json plan.tfplan > plan.json                     # exact counts
+terraform plan -no-color -json -out plan.tfplan > plan.jsonl    # counts, warnings and errors
+terraform show -no-color plan.tfplan > plan.txt                  # plan details
+rm plan.tfplan                                                   # holds every value in clear text
 jq -n --arg stack my-stack '{ stack: $stack }' > meta.json       # names the stack
 ```
 

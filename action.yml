@@ -13,8 +13,10 @@ inputs:
     description:
       'Directory of downloaded plan artifacts, one subdirectory per stack (the
       layout actions/download-artifact produces). Each subdirectory must contain
-      meta.json (with a string "stack" field naming the stack), plan.txt, and
-      plan.json. This is the sole source of stacks.'
+      meta.json (with a string "stack" field naming the stack), plan.jsonl (the
+      output of terraform plan -json) and, when the plan succeeded, plan.txt
+      (the output of terraform show -no-color on the saved plan). This is the
+      sole source of stacks.'
     required: true
   show:
     description:

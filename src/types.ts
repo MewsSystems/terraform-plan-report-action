@@ -4,7 +4,7 @@
 export interface StackInput {
   name: string
   plan_file: string
-  plan_json: string
+  plan_stream: string
 }
 
 /**
@@ -89,16 +89,16 @@ export interface PlanCounts {
 /** Everything the renderer needs about one stack. */
 export interface StackResult {
   name: string
-  /** True when the plan failed (file missing or an error diagnostic present). */
+  /** True when the plan failed (file missing, an error diagnostic, or an unreadable stream). */
   failed: boolean
-  /** Exact counts from plan_json, or null when the stack failed to plan. */
+  /** Exact counts from the plan stream, or null when the stack failed to plan. */
   counts: PlanCounts | null
   replaced: string[]
   destroyed: string[]
   changed: string[]
   /** The replaced addresses whose type holds no remote object (INERT_TYPES in plan.ts). */
   replacedInert: string[]
-  /** Raw `terraform show -no-color` text, for the per-stack plan block. */
+  /** `terraform show -no-color` text, for the per-stack plan block. */
   planText: string
   /** Cleaned Terraform warning diagnostics. */
   warnings: string[]

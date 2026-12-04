@@ -1,0 +1,35 @@
+
+Terraform used the selected providers to generate the following execution
+plan. Resource actions are indicated with the following symbols:
+  ~ update in-place
+-/+ destroy and then create replacement
+
+Terraform will perform the following actions:
+
+  # random_pet.new_name must be replaced
+  # (moved from random_pet.old_name)
+-/+ resource "random_pet" "new_name" {
+      ~ id        = "mutual-mite" -> (known after apply)
+      ~ keepers   = { # forces replacement
+          ~ "version" = "1" -> "2"
+        }
+        # (2 unchanged attributes hidden)
+    }
+
+  # terraform_data.adopted will be updated in-place
+  # (imported from "adopted-id")
+  ~ resource "terraform_data" "adopted" {
+        id     = "adopted-id"
+      + input  = "configured"
+      + output = (known after apply)
+    }
+
+  # terraform_data.recreated must be replaced
+  # (imported from "recreated-id")
+  # Warning: this will destroy the imported resource
+-/+ resource "terraform_data" "recreated" {
+      ~ id               = "recreated-id" -> (known after apply)
+      + triggers_replace = "configured"
+    }
+
+Plan: 2 to import, 2 to add, 1 to change, 2 to destroy.

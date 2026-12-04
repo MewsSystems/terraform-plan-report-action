@@ -9,7 +9,7 @@ import {
   payloadWarnings,
   renderStackWarnings
 } from '../src/warnings.js'
-import { analyzeStack, extractDiagnostics } from '../src/plan.js'
+import { analyzeStack, formatDiagnostic } from '../src/plan.js'
 
 const ADDR_PRIVATE =
   'module.allowances_demo.module.container_app["private"].module.this.azapi_resource_action.post_creation_update'
@@ -38,28 +38,27 @@ describe('parseWarning', () => {
     })
   })
 
-  it('parses a framed block as extracted from plan output', () => {
-    const framed = [
-      '╷',
-      '│ Warning: Some objects will no longer be managed by Terraform',
-      '│',
-      '│ the following objects, but it will not delete them:',
-      `│  - ${ADDR_KEEPER}`,
-      '╵'
-    ].join('\n')
-    const { warnings } = extractDiagnostics(framed)
-    expect(parseWarning(warnings[0])).toEqual({
+  it('parses a diagnostic as formatted from the plan stream', () => {
+    const warning = formatDiagnostic({
+      severity: 'warning',
+      summary: 'Some objects will no longer be managed by Terraform',
+      detail: `the following objects, but it will not delete them:\n - ${ADDR_KEEPER}`
+    })
+    expect(parseWarning(warning)).toEqual({
       summary: 'Some objects will no longer be managed by Terraform',
       addresses: [ADDR_KEEPER],
       omittedAddresses: 0
     })
   })
 
-  it('parses an unframed check-block warning with no addresses', () => {
-    const { warnings } = extractDiagnostics(
-      'Warning: Check block assertion failed\n\n  on main.tf line 3:\n  ├ x'
-    )
-    expect(parseWarning(warnings[0])).toEqual({
+  it('parses a check-block warning with a location and no addresses', () => {
+    const warning = formatDiagnostic({
+      severity: 'warning',
+      summary: 'Check block assertion failed',
+      detail: 'Tag missing.',
+      range: { filename: 'main.tf', start: { line: 3 } }
+    })
+    expect(parseWarning(warning)).toEqual({
       summary: 'Check block assertion failed',
       addresses: [],
       omittedAddresses: 0
@@ -211,7 +210,7 @@ describe('real Terraform output', () => {
     const stack = await analyzeStack({
       name: 'forget-warning',
       plan_file: `${dir}/plan.txt`,
-      plan_json: `${dir}/plan.json`
+      plan_stream: `${dir}/plan.jsonl`
     })
 
     expect(stack.counts?.forget).toBe(2)
