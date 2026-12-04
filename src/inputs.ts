@@ -178,9 +178,9 @@ async function jsonFilesIn(dir: string): Promise<string[]> {
 /**
  * Build the stack list from a directory of downloaded plan artifacts, one
  * subdirectory per stack (the layout actions/download-artifact produces). Each
- * subdirectory must contain meta.json (which names the stack), plan.txt, and
- * plan.json. This is the only way stacks enter the action — the same path CI
- * runs, so tests and fixtures exercise it directly.
+ * subdirectory must contain meta.json (which names the stack), plan.jsonl, and
+ * plan.txt when the plan succeeded. This is the only way stacks enter the
+ * action — the same path CI runs, so tests and fixtures exercise it directly.
  *
  * Fails fast on structural problems — a missing directory or meta.json means a
  * broken pipeline, not a run outcome. Missing or partial plan files are left to
@@ -238,7 +238,7 @@ export async function stacksFromPlansDir(dir: string): Promise<StackInput[]> {
     stacks.push({
       name: meta.stack,
       plan_file: join(base, 'plan.txt'),
-      plan_json: join(base, 'plan.json')
+      plan_stream: join(base, 'plan.jsonl')
     })
   }
 

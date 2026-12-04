@@ -2,7 +2,7 @@
  * Render the report locally without GitHub or a pull request.
  *
  * Renders through the same code the action runs in CI: it scans a plans-dir
- * (one subdirectory per stack, each with meta.json + plan.txt + plan.json) and
+ * (one subdirectory per stack, each with meta.json + plan.jsonl + plan.txt) and
  * an optional sections-dir. Defaults to the bundled __fixtures__/plans-dir +
  * sections so you see the whole report — including custom sections — out of the
  * box. Both fixtures are canonical worked examples of what upstream jobs upload.

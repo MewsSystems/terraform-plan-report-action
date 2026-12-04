@@ -264,7 +264,8 @@ describe('caution callout and replaces that delete nothing', () => {
     const r = await analyzeStack({
       name: 'replace-destroy-provisioner',
       plan_file: '__fixtures__/scenarios/replace-destroy-provisioner/plan.txt',
-      plan_json: '__fixtures__/scenarios/replace-destroy-provisioner/plan.json'
+      plan_stream:
+        '__fixtures__/scenarios/replace-destroy-provisioner/plan.jsonl'
     })
     expect(r.replacedInert).toContain('terraform_data.cleanup')
     expect(r.replacedInert).toContain('module.m.terraform_data.this')

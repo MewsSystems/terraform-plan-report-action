@@ -1,9 +1,0 @@
-{
-  "format_version": "1.2",
-  "resource_changes": [
-    {
-      "address": "azurerm_storage_account.orphan",
-      "change": { "actions": ["forget"] }
-    }
-  ]
-}

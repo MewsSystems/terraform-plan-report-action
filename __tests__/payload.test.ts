@@ -51,7 +51,7 @@ function analyzeFixture(name: string, dir: string): Promise<StackResult> {
   return analyzeStack({
     name,
     plan_file: `${dir}/plan.txt`,
-    plan_json: `${dir}/plan.json`
+    plan_stream: `${dir}/plan.jsonl`
   })
 }
 
@@ -99,9 +99,14 @@ describe('renderPayload', () => {
         forget: 1,
         move: 1
       },
-      replaced: ['azurerm_eventhub.events', 'azurerm_container_app.worker'],
-      destroyed: ['azurerm_key_vault.legacy'],
-      warnings: [{ summary: 'Argument is deprecated', addresses: [] }]
+      replaced: ['random_pet.events', 'random_pet.worker'],
+      destroyed: ['random_pet.legacy'],
+      warnings: [
+        {
+          summary: 'Some objects will no longer be managed by Terraform',
+          addresses: ['random_pet.orphan']
+        }
+      ]
     })
   })
 
