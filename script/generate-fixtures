@@ -18,34 +18,34 @@ only="${1:-}"
 terraform version | head -1
 
 for src in "$sources"/*/*/; do
-  src="${src%/}"
-  name="$(basename "$src")"
-  group="$(basename "$(dirname "$src")")"
-  if [ -n "$only" ] && [ "$only" != "$name" ]; then continue; fi
+	src="${src%/}"
+	name="$(basename "$src")"
+	group="$(basename "$(dirname "$src")")"
+	if [ -n "$only" ] && [ "$only" != "$name" ]; then continue; fi
 
-  dest="$root/__fixtures__/$group/$name"
-  work="$(mktemp -d)"
-  mkdir -p "$dest"
-  rm -f "$dest/plan.jsonl" "$dest/plan.txt"
-  echo "== $group/$name"
+	dest="$root/__fixtures__/$group/$name"
+	work="$(mktemp -d)"
+	mkdir -p "$dest"
+	rm -f "$dest/plan.jsonl" "$dest/plan.txt"
+	echo "== $group/$name"
 
-  if [ -d "$src/before" ]; then
-    cp -R "$src/before/." "$work/"
-    terraform -chdir="$work" init -input=false >/dev/null
-    terraform -chdir="$work" apply -input=false -auto-approve >/dev/null
-    find "$work" -name '*.tf' -delete
-  fi
+	if [ -d "$src/before" ]; then
+		cp -R "$src/before/." "$work/"
+		terraform -chdir="$work" init -input=false >/dev/null
+		terraform -chdir="$work" apply -input=false -auto-approve >/dev/null
+		find "$work" -name '*.tf' -delete
+	fi
 
-  cp -R "$src/after/." "$work/"
-  terraform -chdir="$work" init -input=false >/dev/null 2>&1 || true
+	cp -R "$src/after/." "$work/"
+	terraform -chdir="$work" init -input=false >/dev/null 2>&1 || true
 
-  if terraform -chdir="$work" plan -input=false -no-color -json -out=tfplan \
-    >"$dest/plan.jsonl"; then
-    terraform -chdir="$work" show -no-color tfplan >"$dest/plan.txt"
-  fi
+	if terraform -chdir="$work" plan -input=false -no-color -json -out=tfplan \
+		>"$dest/plan.jsonl"; then
+		terraform -chdir="$work" show -no-color tfplan >"$dest/plan.txt"
+	fi
 
-  if [ ! -f "$dest/meta.json" ]; then
-    printf '{ "stack": "%s" }\n' "$name" >"$dest/meta.json"
-  fi
-  rm -rf "$work"
+	if [ ! -f "$dest/meta.json" ]; then
+		printf '{ "stack": "%s" }\n' "$name" >"$dest/meta.json"
+	fi
+	rm -rf "$work"
 done
