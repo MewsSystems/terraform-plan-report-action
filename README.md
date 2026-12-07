@@ -93,8 +93,10 @@ additively (`order`, `priority`, …) later without changing anything else.
 
 `plan.jsonl` is Terraform's
 [machine-readable UI](https://developer.hashicorp.com/terraform/internals/machine-readable-ui):
-one JSON message per line, naming each planned change and each diagnostic but
-carrying no attribute values. `plan.txt` is the diff Terraform renders for
+one JSON message per line, naming each planned change and each diagnostic. It
+carries no attribute diffs, but it is not free of values: refresh and import
+messages carry resource IDs, and a diagnostic's `snippet` quotes the source line
+and the values the expression read. `plan.txt` is the diff Terraform renders for
 people, with sensitive values shown as `(sensitive value)`.
 
 > [!CAUTION] Never upload the saved plan file or the output of
@@ -105,7 +107,8 @@ people, with sensitive values shown as `(sensitive value)`.
 A value nobody marked `sensitive` still shows in `plan.txt`, as it does in the
 step log of a plain `terraform plan`. The action reads only the summary,
 location and detail of a diagnostic, never its source snippet, which can quote
-the values an expression read.
+the values an expression read. That filters the report, not the artifact: the
+uploaded `plan.jsonl` still holds the snippets.
 
 The action accepts machine-readable UI version 1.x and marks a stack failed,
 instead of reporting partial counts, when the stream reports another major
@@ -190,7 +193,9 @@ tf-plan:
         trap 'rm -f plan.tfplan' EXIT
         terraform init
         terraform plan -no-color -json -out plan.tfplan > plan.jsonl
-        terraform show -no-color plan.tfplan | tee plan.txt
+        terraform show -no-color plan.tfplan > plan.txt.partial
+        mv plan.txt.partial plan.txt
+        cat plan.txt
 
     - name: Write meta.json
       if: always() # a failed leg still reports, so its meta.json must exist
