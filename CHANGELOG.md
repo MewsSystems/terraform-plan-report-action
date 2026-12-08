@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/MewsSystems/terraform-plan-report-action/compare/v1.2.2...v1.3.0) (2026-12-08)
+
+
+### Features
+
+* list in-place change addresses in the data block (CLOUD-3969) ([#31](https://github.com/MewsSystems/terraform-plan-report-action/issues/31)) ([30b1fbf](https://github.com/MewsSystems/terraform-plan-report-action/commit/30b1fbfc946e7a89aa8eda77e021f03b17e733c7))
+
 ## [1.2.2](https://github.com/MewsSystems/terraform-plan-report-action/compare/v1.2.1...v1.2.2) (2026-12-01)
 
 
