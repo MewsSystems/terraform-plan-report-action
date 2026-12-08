@@ -39,6 +39,7 @@ function stack(over: Partial<StackResult>): StackResult {
     counts: { ...zeroCounts },
     replaced: [],
     destroyed: [],
+    changed: [],
     replacedInert: [],
     planText: 'No changes.',
     warnings: [],

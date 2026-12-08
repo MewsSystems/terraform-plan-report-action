@@ -95,6 +95,7 @@ export interface StackResult {
   counts: PlanCounts | null
   replaced: string[]
   destroyed: string[]
+  changed: string[]
   /** The replaced addresses whose type holds no remote object (INERT_TYPES in plan.ts). */
   replacedInert: string[]
   /** Raw `terraform show -no-color` text, for the per-stack plan block. */

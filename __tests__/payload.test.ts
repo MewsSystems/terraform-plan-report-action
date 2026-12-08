@@ -6,7 +6,7 @@ import type { StackResult } from '../src/types.js'
 const warning = jest.fn()
 jest.unstable_mockModule('@actions/core', () => ({ warning }))
 
-const { analyzeStack } = await import('../src/plan.js')
+const { analyzeStack, analyzePlanJson } = await import('../src/plan.js')
 const { MAX_LISTED_ADDRESSES, MAX_PAYLOAD_LENGTH, renderPayload } =
   await import('../src/payload.js')
 
@@ -39,12 +39,27 @@ function stackResult(over: Partial<StackResult>): StackResult {
     },
     replaced: [],
     destroyed: [],
+    changed: [],
     replacedInert: [],
     planText: '',
     warnings: [],
     errors: [],
     ...over
   }
+}
+
+function analyzePlanJsonForTest(
+  entries: { address: string; actions: string[] }[]
+): Pick<StackResult, 'counts' | 'replaced' | 'destroyed' | 'changed'> {
+  const { counts, replaced, destroyed, changed } = analyzePlanJson(
+    JSON.stringify({
+      resource_changes: entries.map((e) => ({
+        address: e.address,
+        change: { actions: e.actions }
+      }))
+    })
+  )
+  return { counts, replaced, destroyed, changed }
 }
 
 function analyzeFixture(name: string, dir: string): Promise<StackResult> {
@@ -101,8 +116,50 @@ describe('renderPayload', () => {
       },
       replaced: ['azurerm_eventhub.events', 'azurerm_container_app.worker'],
       destroyed: ['azurerm_key_vault.legacy'],
+      changed: ['azurerm_resource_group.main'],
       warnings: [{ summary: 'Argument is deprecated', addresses: [] }]
     })
+  })
+
+  it('lists changed addresses for an update-only plan', () => {
+    const [stack] = extract(
+      renderPayload(
+        [
+          stackResult({
+            counts: {
+              add: 0,
+              change: 2,
+              destroy: 0,
+              replace: 0,
+              import: 0,
+              forget: 0,
+              move: 0
+            },
+            changed: ['a.one', 'a.two']
+          })
+        ],
+        COMMIT
+      )
+    ).stacks
+
+    expect(stack.changed).toEqual(['a.one', 'a.two'])
+    expect(stack).not.toHaveProperty('replaced')
+    expect(stack).not.toHaveProperty('truncated')
+  })
+
+  it('does not list an update+create replace as changed', () => {
+    const result = stackResult({})
+    const analysed = analyzePlanJsonForTest([
+      { address: 'a.r', actions: ['update', 'create'] },
+      { address: 'a.n', actions: ['no-op'] },
+      { address: 'a.d', actions: ['read'] }
+    ])
+
+    const [stack] = extract(
+      renderPayload([{ ...result, ...analysed }], COMMIT)
+    ).stacks
+
+    expect(stack).not.toHaveProperty('changed')
   })
 
   it('serialises a clean stack as just its name and empty counts', () => {
@@ -172,6 +229,20 @@ describe('renderPayload', () => {
     expect(whole).not.toHaveProperty('truncated')
   })
 
+  it('caps changed at the address limit and flags the stack as truncated', () => {
+    const many = Array.from(
+      { length: MAX_LISTED_ADDRESSES + 5 },
+      (_, i) => `res.r${i}`
+    )
+
+    const [stack] = extract(
+      renderPayload([stackResult({ changed: many })], COMMIT)
+    ).stacks
+
+    expect(stack.changed).toEqual(many.slice(0, MAX_LISTED_ADDRESSES))
+    expect(stack.truncated).toBe(true)
+  })
+
   it('round-trips U+2028 and U+2029 so a regex extractor still matches', () => {
     const address = 'res.a\u2028b\u2029c'
 
@@ -191,11 +262,36 @@ describe('renderPayload', () => {
         stackResult({
           name: `stack-${s}`,
           replaced: Array.from({ length: 100 }, (_, i) => longAddress(i)),
+          changed: Array.from({ length: 100 }, (_, i) => longAddress(i)),
           destroyed: Array.from({ length: 100 }, (_, i) => longAddress(i))
         })
       )
 
     beforeEach(() => warning.mockClear())
+
+    it('drops changed before warnings, keeping replaced and destroyed, and flags truncated', () => {
+      const address = `aws_x.${'a'.repeat(100)}`
+      const changed = Array.from({ length: 100 }, (_, i) => `${address}${i}`)
+      const results = Array.from({ length: 5 }, (_, i) =>
+        stackResult({
+          name: `s${i}`,
+          replaced: ['aws_y.r'],
+          destroyed: ['aws_y.d'],
+          changed,
+          warnings: ['Warning: Small\n\n - aws_z.w']
+        })
+      )
+
+      const data = extract(renderPayload(results, COMMIT))
+
+      expect(data.stacks[0]).toMatchObject({
+        replaced: ['aws_y.r'],
+        destroyed: ['aws_y.d'],
+        warnings: [{ summary: 'Small', addresses: ['aws_z.w'] }],
+        truncated: true
+      })
+      expect(data.stacks[0]).not.toHaveProperty('changed')
+    })
 
     it('drops the lists and flags every stack when 5 stacks x 200 long addresses overflow', () => {
       const payload = renderPayload(bulky(5), COMMIT)
