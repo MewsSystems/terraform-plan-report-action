@@ -19,17 +19,15 @@ function stackPayload(
 ) {
   const overCap =
     result.replaced.length > MAX_LISTED_ADDRESSES ||
-    result.destroyed.length > MAX_LISTED_ADDRESSES ||
-    result.changed.length > MAX_LISTED_ADDRESSES
+    result.destroyed.length > MAX_LISTED_ADDRESSES
   const droppedLists =
     !includeLists && (result.replaced.length > 0 || result.destroyed.length > 0)
-  const droppedChanged =
-    !(includeLists && includeChanged) && result.changed.length > 0
-  const truncated = overCap || droppedLists || droppedChanged
+  const truncated = overCap || droppedLists
   const cap = includeLists ? MAX_LISTED_ADDRESSES : 0
   const replaced = result.replaced.slice(0, cap)
   const destroyed = result.destroyed.slice(0, cap)
   const changed = result.changed.slice(0, includeChanged ? cap : 0)
+  const changedTruncated = changed.length < result.changed.length
   const shown = includeWarnings
     ? payloadWarnings(result.warnings)
     : { warnings: [], truncated: result.warnings.length > 0 }
@@ -44,7 +42,8 @@ function stackPayload(
     ...(changed.length > 0 && { changed }),
     ...(shown.warnings.length > 0 && { warnings: shown.warnings }),
     ...(truncated && { truncated }),
-    ...(shown.truncated && { warningsTruncated: true })
+    ...(shown.truncated && { warningsTruncated: true }),
+    ...(changedTruncated && { changedTruncated: true })
   }
 }
 
