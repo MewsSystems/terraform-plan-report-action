@@ -28,12 +28,12 @@ export async function analyzeStack(stack: StackInput): Promise<StackResult> {
   let counts: PlanCounts | null = null
   let replaced: string[] = []
   let destroyed: string[] = []
+  let changed: string[] = []
   let replacedInert: string[] = []
   if (!failed) {
     try {
-      ;({ counts, replaced, destroyed, replacedInert } = analyzePlanJson(
-        await readFile(stack.plan_json, 'utf8')
-      ))
+      ;({ counts, replaced, destroyed, changed, replacedInert } =
+        analyzePlanJson(await readFile(stack.plan_json, 'utf8')))
     } catch {
       failed = true
       readError =
@@ -47,6 +47,7 @@ export async function analyzeStack(stack: StackInput): Promise<StackResult> {
     counts,
     replaced,
     destroyed,
+    changed,
     replacedInert,
     planText,
     warnings,
@@ -113,6 +114,7 @@ export function analyzePlanJson(raw: string): {
   counts: PlanCounts
   replaced: string[]
   destroyed: string[]
+  changed: string[]
   replacedInert: string[]
 } {
   const json = JSON.parse(raw) as PlanJson
@@ -127,6 +129,7 @@ export function analyzePlanJson(raw: string): {
   }
   const replaced: string[] = []
   const destroyed: string[] = []
+  const changed: string[] = []
   const replacedInert: string[] = []
 
   for (const rc of json.resource_changes ?? []) {
@@ -150,6 +153,7 @@ export function analyzePlanJson(raw: string): {
       counts.add++
     } else if (actions.length === 1 && has('update')) {
       counts.change++
+      if (rc.address != null) changed.push(rc.address)
     } else if (actions.length === 1 && has('delete')) {
       counts.destroy++
       if (rc.address != null) destroyed.push(rc.address)
@@ -157,7 +161,7 @@ export function analyzePlanJson(raw: string): {
     // no-op and read are not surfaced.
   }
 
-  return { counts, replaced, destroyed, replacedInert }
+  return { counts, replaced, destroyed, changed, replacedInert }
 }
 
 /**

@@ -9,12 +9,13 @@ export const MAX_PAYLOAD_LENGTH = 20000
 
 interface PayloadDetail {
   includeLists: boolean
+  includeChanged: boolean
   includeWarnings: boolean
 }
 
 function stackPayload(
   result: StackResult,
-  { includeLists, includeWarnings }: PayloadDetail
+  { includeLists, includeChanged, includeWarnings }: PayloadDetail
 ) {
   const overCap =
     result.replaced.length > MAX_LISTED_ADDRESSES ||
@@ -25,6 +26,8 @@ function stackPayload(
   const cap = includeLists ? MAX_LISTED_ADDRESSES : 0
   const replaced = result.replaced.slice(0, cap)
   const destroyed = result.destroyed.slice(0, cap)
+  const changed = result.changed.slice(0, includeChanged ? cap : 0)
+  const changedTruncated = changed.length < result.changed.length
   const shown = includeWarnings
     ? payloadWarnings(result.warnings)
     : { warnings: [], truncated: result.warnings.length > 0 }
@@ -36,9 +39,11 @@ function stackPayload(
     ),
     ...(replaced.length > 0 && { replaced }),
     ...(destroyed.length > 0 && { destroyed }),
+    ...(changed.length > 0 && { changed }),
     ...(shown.warnings.length > 0 && { warnings: shown.warnings }),
     ...(truncated && { truncated }),
-    ...(shown.truncated && { warningsTruncated: true })
+    ...(shown.truncated && { warningsTruncated: true }),
+    ...(changedTruncated && { changedTruncated: true })
   }
 }
 
@@ -56,9 +61,10 @@ function serialize(data: object): string {
 }
 
 const DETAIL_TIERS: PayloadDetail[] = [
-  { includeLists: true, includeWarnings: true },
-  { includeLists: true, includeWarnings: false },
-  { includeLists: false, includeWarnings: false }
+  { includeLists: true, includeChanged: true, includeWarnings: true },
+  { includeLists: true, includeChanged: false, includeWarnings: true },
+  { includeLists: true, includeChanged: false, includeWarnings: false },
+  { includeLists: false, includeChanged: false, includeWarnings: false }
 ]
 
 function serializeStacks(

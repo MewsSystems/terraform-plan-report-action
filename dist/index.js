@@ -34596,11 +34596,13 @@ async function analyzeStack(stack) {
     let counts = null;
     let replaced = [];
     let destroyed = [];
+    let changed = [];
     let replacedInert = [];
     if (!failed) {
         try {
             ;
-            ({ counts, replaced, destroyed, replacedInert } = analyzePlanJson(await readFile(stack.plan_json, 'utf8')));
+            ({ counts, replaced, destroyed, changed, replacedInert } =
+                analyzePlanJson(await readFile(stack.plan_json, 'utf8')));
         }
         catch {
             failed = true;
@@ -34614,6 +34616,7 @@ async function analyzeStack(stack) {
         counts,
         replaced,
         destroyed,
+        changed,
         replacedInert,
         planText,
         warnings,
@@ -34667,6 +34670,7 @@ function analyzePlanJson(raw) {
     };
     const replaced = [];
     const destroyed = [];
+    const changed = [];
     const replacedInert = [];
     for (const rc of json.resource_changes ?? []) {
         const actions = rc.change?.actions ?? [];
@@ -34692,6 +34696,8 @@ function analyzePlanJson(raw) {
         }
         else if (actions.length === 1 && has('update')) {
             counts.change++;
+            if (rc.address != null)
+                changed.push(rc.address);
         }
         else if (actions.length === 1 && has('delete')) {
             counts.destroy++;
@@ -34700,7 +34706,7 @@ function analyzePlanJson(raw) {
         }
         // no-op and read are not surfaced.
     }
-    return { counts, replaced, destroyed, replacedInert };
+    return { counts, replaced, destroyed, changed, replacedInert };
 }
 /**
  * Pull Terraform diagnostics out of plan text.
@@ -35543,7 +35549,7 @@ const PAYLOAD_MARKER = 'tf-plan-report:data';
 const PAYLOAD_SCHEMA_VERSION = 1;
 const MAX_LISTED_ADDRESSES = 100;
 const MAX_PAYLOAD_LENGTH = 20000;
-function stackPayload(result, { includeLists, includeWarnings }) {
+function stackPayload(result, { includeLists, includeChanged, includeWarnings }) {
     const overCap = result.replaced.length > MAX_LISTED_ADDRESSES ||
         result.destroyed.length > MAX_LISTED_ADDRESSES;
     const droppedLists = !includeLists && (result.replaced.length > 0 || result.destroyed.length > 0);
@@ -35551,6 +35557,8 @@ function stackPayload(result, { includeLists, includeWarnings }) {
     const cap = includeLists ? MAX_LISTED_ADDRESSES : 0;
     const replaced = result.replaced.slice(0, cap);
     const destroyed = result.destroyed.slice(0, cap);
+    const changed = result.changed.slice(0, includeChanged ? cap : 0);
+    const changedTruncated = changed.length < result.changed.length;
     const shown = includeWarnings
         ? payloadWarnings(result.warnings)
         : { warnings: [], truncated: result.warnings.length > 0 };
@@ -35560,9 +35568,11 @@ function stackPayload(result, { includeLists, includeWarnings }) {
         counts: Object.fromEntries(Object.entries(result.counts ?? {}).filter(([, n]) => n > 0)),
         ...(replaced.length > 0 && { replaced }),
         ...(destroyed.length > 0 && { destroyed }),
+        ...(changed.length > 0 && { changed }),
         ...(shown.warnings.length > 0 && { warnings: shown.warnings }),
         ...(truncated && { truncated }),
-        ...(shown.truncated && { warningsTruncated: true })
+        ...(shown.truncated && { warningsTruncated: true }),
+        ...(changedTruncated && { changedTruncated: true })
     };
 }
 /**
@@ -35578,9 +35588,10 @@ function serialize(data) {
     return `<!-- ${PAYLOAD_MARKER} ${json} -->`;
 }
 const DETAIL_TIERS = [
-    { includeLists: true, includeWarnings: true },
-    { includeLists: true, includeWarnings: false },
-    { includeLists: false, includeWarnings: false }
+    { includeLists: true, includeChanged: true, includeWarnings: true },
+    { includeLists: true, includeChanged: false, includeWarnings: true },
+    { includeLists: true, includeChanged: false, includeWarnings: false },
+    { includeLists: false, includeChanged: false, includeWarnings: false }
 ];
 function serializeStacks(results, commit, detail) {
     return serialize({

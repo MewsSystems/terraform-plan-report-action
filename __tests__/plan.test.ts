@@ -30,12 +30,32 @@ describe('analyzePlanJson', () => {
     const result = analyzePlanJson(json)
     expect(result.replaced).toEqual(['a.replace', 'a.cbd'])
     expect(result.destroyed).toEqual(['a.destroy'])
+    expect(result.changed).toEqual([])
     expect(result.counts).toEqual({
       ...zeroCounts,
       add: 1,
       destroy: 2,
       replace: 2
     })
+  })
+})
+
+describe('analyzePlanJson changed addresses', () => {
+  it('lists only update-only entries, not replaces, no-ops, reads or address-less updates', () => {
+    const json = JSON.stringify({
+      resource_changes: [
+        { address: 'a.update', change: { actions: ['update'] } },
+        { address: 'a.replace', change: { actions: ['update', 'create'] } },
+        { address: 'a.recreate', change: { actions: ['delete', 'create'] } },
+        { address: 'a.noop', change: { actions: ['no-op'] } },
+        { address: 'a.read', change: { actions: ['read'] } },
+        { address: 'a.create', change: { actions: ['create'] } },
+        { change: { actions: ['update'] } }
+      ]
+    })
+    const result = analyzePlanJson(json)
+    expect(result.changed).toEqual(['a.update'])
+    expect(result.counts.change).toBe(2)
   })
 })
 
@@ -115,6 +135,7 @@ describe('countsFromPlanJson', () => {
         'octopusdeploy_project_scheduled_trigger.prod_cbd'
       ],
       destroyed: [],
+      changed: [],
       replacedInert: []
     })
   })
@@ -133,6 +154,7 @@ describe('countsFromPlanJson', () => {
       counts: { ...zeroCounts, move: 1, replace: 1 },
       replaced: ['module.b.resource.x'],
       destroyed: [],
+      changed: [],
       replacedInert: []
     })
   })
