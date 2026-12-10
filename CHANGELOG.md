@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.0.0](https://github.com/MewsSystems/terraform-plan-report-action/compare/v1.3.0...v2.0.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* the action no longer reads plan.json (terraform show -json). Each stack directory in plans-dir must now contain meta.json, plan.jsonl (the output of terraform plan -json) and plan.txt (the output of terraform show on the saved plan, absent when the plan failed). A stack that still ships only plan.json is reported as failed, so update the plan job before moving to v2.
+
+### Features
+
+* build the report from the terraform plan -json stream, not terraform show -json ([#30](https://github.com/MewsSystems/terraform-plan-report-action/issues/30)) ([9ef9eb9](https://github.com/MewsSystems/terraform-plan-report-action/commit/9ef9eb923cd5d69c039d6e3f92ae2b7debf144c6))
+
 ## [1.3.0](https://github.com/MewsSystems/terraform-plan-report-action/compare/v1.2.2...v1.3.0) (2026-12-08)
 
 
