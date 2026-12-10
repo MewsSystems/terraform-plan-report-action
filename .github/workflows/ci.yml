@@ -53,29 +53,11 @@ jobs:
         id: checkout
         uses: actions/checkout@v7
 
-      - name: Build plans-dir fixture
-        id: plans
-        run: |
-          # Mimic the actions/download-artifact layout: one subdir per stack,
-          # each with meta.json + plan.txt (+ plan.json when the plan succeeded).
-          # "broken (dev)" has no plan.json — exercises the failed-plan path.
-          build() {
-            dir="plans/$1"; mkdir -p "$dir"
-            printf '{"stack":"%s"}\n' "$2" > "$dir/meta.json"
-            cp "__fixtures__/plans/$3.txt" "$dir/plan.txt"
-            if [ -f "__fixtures__/plans/$3.json" ]; then
-              cp "__fixtures__/plans/$3.json" "$dir/plan.json"
-            fi
-          }
-          build monolith-dev  "monolith (dev)"  changes
-          build monolith-prod "monolith (prod)" nochange
-          build broken-dev    "broken (dev)"    error
-
       - name: Test Local Action
         id: test-action
         uses: ./
         with:
-          plans-dir: plans
+          plans-dir: __fixtures__/scenarios
           show: summary,plan,warnings,errors
           github-token: ''
 

@@ -6,7 +6,7 @@ import type { StackResult } from '../src/types.js'
 const warning = jest.fn()
 jest.unstable_mockModule('@actions/core', () => ({ warning }))
 
-const { analyzeStack, analyzePlanJson } = await import('../src/plan.js')
+const { analyzeStack, analyzePlanStream } = await import('../src/plan.js')
 const { MAX_LISTED_ADDRESSES, MAX_PAYLOAD_LENGTH, renderPayload } =
   await import('../src/payload.js')
 
@@ -48,25 +48,26 @@ function stackResult(over: Partial<StackResult>): StackResult {
   }
 }
 
-function analyzePlanJsonForTest(
-  entries: { address: string; actions: string[] }[]
-): Pick<StackResult, 'counts' | 'replaced' | 'destroyed' | 'changed'> {
-  const { counts, replaced, destroyed, changed } = analyzePlanJson(
-    JSON.stringify({
-      resource_changes: entries.map((e) => ({
-        address: e.address,
-        change: { actions: e.actions }
-      }))
-    })
-  )
-  return { counts, replaced, destroyed, changed }
+function planStream(
+  changes: { addr: string; action: string; extra?: Record<string, unknown> }[]
+): string {
+  return [
+    { type: 'version', terraform: '1.17.3', ui: '1.3' },
+    ...changes.map((c) => ({
+      type: 'planned_change',
+      change: { resource: { addr: c.addr }, action: c.action, ...c.extra }
+    })),
+    { type: 'change_summary', changes: { operation: 'plan' } }
+  ]
+    .map((m) => JSON.stringify(m))
+    .join('\n')
 }
 
 function analyzeFixture(name: string, dir: string): Promise<StackResult> {
   return analyzeStack({
     name,
     plan_file: `${dir}/plan.txt`,
-    plan_json: `${dir}/plan.json`
+    plan_stream: `${dir}/plan.jsonl`
   })
 }
 
@@ -114,10 +115,15 @@ describe('renderPayload', () => {
         forget: 1,
         move: 1
       },
-      replaced: ['azurerm_eventhub.events', 'azurerm_container_app.worker'],
-      destroyed: ['azurerm_key_vault.legacy'],
-      changed: ['azurerm_resource_group.main'],
-      warnings: [{ summary: 'Argument is deprecated', addresses: [] }]
+      replaced: ['random_pet.events', 'random_pet.worker'],
+      destroyed: ['random_pet.legacy'],
+      changed: ['terraform_data.settings'],
+      warnings: [
+        {
+          summary: 'Some objects will no longer be managed by Terraform',
+          addresses: ['random_pet.orphan']
+        }
+      ]
     })
   })
 
@@ -147,16 +153,20 @@ describe('renderPayload', () => {
     expect(stack).not.toHaveProperty('truncated')
   })
 
-  it('does not list an update+create replace as changed', () => {
-    const result = stackResult({})
-    const analysed = analyzePlanJsonForTest([
-      { address: 'a.r', actions: ['update', 'create'] },
-      { address: 'a.n', actions: ['no-op'] },
-      { address: 'a.d', actions: ['read'] }
-    ])
+  it('does not list a replace, a no-op or a read as changed', () => {
+    const { counts, replaced, destroyed, changed } = analyzePlanStream(
+      planStream([
+        { addr: 'a.r', action: 'replace' },
+        { addr: 'a.n', action: 'noop' },
+        { addr: 'data.a.d', action: 'read' }
+      ])
+    )
 
     const [stack] = extract(
-      renderPayload([{ ...result, ...analysed }], COMMIT)
+      renderPayload(
+        [stackResult({ counts, replaced, destroyed, changed })],
+        COMMIT
+      )
     ).stacks
 
     expect(stack).not.toHaveProperty('changed')
@@ -260,20 +270,19 @@ describe('renderPayload', () => {
   })
 
   it('lists the post-move address for an update on a moved resource and for update+import', () => {
-    const analysed = analyzePlanJson(
-      JSON.stringify({
-        resource_changes: [
-          {
-            address: 'module.b.x.y',
-            previous_address: 'module.a.x.y',
-            change: { actions: ['update'] }
-          },
-          {
-            address: 'a.imported',
-            change: { actions: ['update'], importing: { id: 'id-1' } }
-          }
-        ]
-      })
+    const analysed = analyzePlanStream(
+      planStream([
+        {
+          addr: 'module.b.x.y',
+          action: 'update',
+          extra: { previous_resource: { addr: 'module.a.x.y' } }
+        },
+        {
+          addr: 'a.imported',
+          action: 'update',
+          extra: { importing: { id: 'id-1' } }
+        }
+      ])
     )
 
     const [stack] = extract(

@@ -7,25 +7,25 @@ Terraform will perform the following actions:
 
   # terraform_data.cleanup must be replaced
 -/+ resource "terraform_data" "cleanup" {
-      ~ id               = "989f2d9a-d3cb-8306-0037-db6c6dd86eb7" -> (known after apply)
+      ~ id               = "328c9c81-1e29-e1e5-fce2-bea5c988edce" -> (known after apply)
       ~ triggers_replace = "1" -> "2"
     }
 
   # terraform_data.hook must be replaced
 -/+ resource "terraform_data" "hook" {
-      ~ id               = "ee74d40c-8915-8d08-2fc8-c2b3f9f788b1" -> (known after apply)
+      ~ id               = "0d4ea833-682f-48ee-3fb2-e3c753eb9d29" -> (known after apply)
       ~ triggers_replace = "1" -> "2"
     }
 
   # terraform_data.plain must be replaced
 -/+ resource "terraform_data" "plain" {
-      ~ id               = "75a3e5c8-f945-24e9-f3f1-3ffde0345abf" -> (known after apply)
+      ~ id               = "eceb79be-e9dd-2bf7-74b9-00e5c2bbda98" -> (known after apply)
       ~ triggers_replace = "1" -> "2"
     }
 
   # module.m.terraform_data.this must be replaced
 -/+ resource "terraform_data" "this" {
-      ~ id               = "0bf882d6-23b6-bd4c-646c-4515352729c8" -> (known after apply)
+      ~ id               = "d5c3c206-8351-2eb7-298d-0dda6b683a37" -> (known after apply)
       ~ triggers_replace = "1" -> "2"
     }
 

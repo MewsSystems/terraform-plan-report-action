@@ -26,19 +26,19 @@ describe('stacksFromPlansDir', () => {
       {
         name: 'monolith-dev',
         plan_file: '__fixtures__/plans-dir/tf-plan-monolith-dev/plan.txt',
-        plan_json: '__fixtures__/plans-dir/tf-plan-monolith-dev/plan.json'
+        plan_stream: '__fixtures__/plans-dir/tf-plan-monolith-dev/plan.jsonl'
       },
       {
         name: 'monolith-prod',
         plan_file: '__fixtures__/plans-dir/tf-plan-monolith-prod/plan.txt',
-        plan_json: '__fixtures__/plans-dir/tf-plan-monolith-prod/plan.json'
+        plan_stream: '__fixtures__/plans-dir/tf-plan-monolith-prod/plan.jsonl'
       }
     ])
   })
 
   // The meta.json contract is the only hard requirement per subdir. plan.txt /
-  // plan.json are intentionally NOT enforced here — a leg that failed to plan
-  // has no plan.json, and analyzeStack records it as a failed stack so it still
+  // plan.jsonl are intentionally NOT enforced here — a leg that failed to plan
+  // has no plan.txt, and analyzeStack records it as a failed stack so it still
   // appears in the report.
   it('requires only meta.json — a leg with no plan files still yields a stack', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'plans-dir-'))
@@ -53,7 +53,7 @@ describe('stacksFromPlansDir', () => {
         {
           name: 'x',
           plan_file: join(dir, 'tf-plan-x', 'plan.txt'),
-          plan_json: join(dir, 'tf-plan-x', 'plan.json')
+          plan_stream: join(dir, 'tf-plan-x', 'plan.jsonl')
         }
       ])
     } finally {
